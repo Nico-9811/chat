@@ -228,8 +228,8 @@
       width: 100%;
     }
 
-    /* Coluna esquerda: Lista de IDs no tema escuro padrão */
- .ids-sidebar {
+    /* Barra de IDs: visível apenas no modo admin */
+    .ids-sidebar {
       display: none;
       width: 265px;
       min-width: 265px;
@@ -386,10 +386,6 @@
       width: fit-content;
     }
 
-    .stat-value.cyan {
-      color: var(--accent-cyan);
-    }
-
     .btn-ghost {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -406,7 +402,6 @@
       border-color: var(--border-strong);
     }
 
-    /* Botão de Terminal (só visível no modo admin) */
     #terminal-btn {
       display: none;
       align-items: center;
@@ -496,7 +491,6 @@
       gap: 10px;
     }
 
-    /* Lápis branco e lixeira vermelha só no hover quando admin ativo */
     .msg-admin-actions {
       display: none;
       align-items: center;
@@ -583,7 +577,6 @@
       cursor: not-allowed;
     }
 
-    /* Botão flutuante cadeado / log out no canto inferior direito */
     #auth-fab {
       position: fixed;
       right: 20px;
@@ -605,7 +598,6 @@
       background: var(--surface-hover);
     }
 
-    /* Barra lateral do terminal */
     .terminal-drawer {
       position: fixed;
       top: 0;
@@ -658,7 +650,6 @@
       border-color: var(--border-strong);
     }
 
-    /* Janelas modais no meio da tela */
     .modal-backdrop {
       display: none;
       position: fixed;
@@ -767,7 +758,7 @@
   <!-- Tela principal do chat -->
   <div id="chat-screen">
     <div class="app-shell">
-      <!-- Lista de IDs cadastrados -->
+      <!-- Lista de IDs cadastrados (visível apenas no modo admin) -->
       <aside class="ids-sidebar" aria-label="Lista de IDs">
         <div class="ids-header">
           <span class="ids-title">IDs Cadastrados</span>
@@ -867,6 +858,15 @@
   <script>
     const ADMIN_PASS = '10112011';
 
+    const GITHUB_CONFIG = {
+      owner: 'nicolas10112011-jpg',
+      repo: 'chat',
+      branch: 'main',
+      messagesPath: 'mensagens.json',
+      usersPath: 'usuarios.json',
+      token: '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'
+    };
+
     const STORAGE_KEYS = {
       nick: 'chat_nick',
       theme: 'chat_nick_theme',
@@ -887,6 +887,10 @@
     let selectedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'gold';
     let isAdmin = localStorage.getItem(STORAGE_KEYS.admin) === 'true';
     let currentFunctionKey = null;
+    let ghShas = {
+      messages: null,
+      users: null
+    };
 
     const el = {
       nickScreen: document.getElementById('nick-screen'),
@@ -967,13 +971,102 @@
       return uid;
     }
 
+    async function ghGetFile(path, shaKey) {
+      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${path}?ref=${GITHUB_CONFIG.branch}&t=${Date.now()}`;
+      const headers = {
+        'Accept': 'application/vnd.github+json',
+        'Authorization': `Bearer ${GITHUB_CONFIG.token}`
+      };
+
+      const res = await fetch(url, { headers });
+      if (res.status === 404) {
+        if (shaKey) ghShas[shaKey] = null;
+        return { content: null, sha: null };
+      }
+      if (!res.ok) {
+        throw new Error(`Erro ao ler ${path} (${res.status})`);
+      }
+
+      const data = await res.json();
+      if (shaKey) ghShas[shaKey] = data.sha;
+      const decoded = decodeURIComponent(escape(atob(data.content.replace(/\n/g, ''))));
+      return { content: JSON.parse(decoded), sha: data.sha };
+    }
+
+    async function ghPutFile(path, jsonData, commitMessage, shaKey) {
+      let sha = shaKey ? ghShas[shaKey] : null;
+      if (!sha) {
+        const current = await ghGetFile(path, shaKey);
+        sha = current.sha;
+      }
+
+      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${path}`;
+      const jsonStr = JSON.stringify(jsonData, null, 2);
+      const encoded = btoa(unescape(encodeURIComponent(jsonStr)));
+
+      const body = {
+        message: commitMessage,
+        content: encoded,
+        branch: GITHUB_CONFIG.branch
+      };
+      if (sha) body.sha = sha;
+
+      const res = await fetch(url, {
+        method: 'PUT',
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': `Bearer ${GITHUB_CONFIG.token}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify(body)
+      });
+
+      if (!res.ok) {
+        throw new Error(`Erro ao salvar ${path} (${res.status})`);
+      }
+
+      const result = await res.json();
+      if (shaKey && result.content && result.content.sha) {
+        ghShas[shaKey] = result.content.sha;
+      }
+      return result;
+    }
+
+    async function syncMessagesFromGithub() {
+      const { content } = await ghGetFile(GITHUB_CONFIG.messagesPath, 'messages');
+      if (Array.isArray(content)) {
+        writeJson(STORAGE_KEYS.messages, content);
+        return content;
+      }
+      return readJson(STORAGE_KEYS.messages, []);
+    }
+
+    async function saveMessagesToGithub(msgs, commitMessage = 'Atualiza mensagens') {
+      writeJson(STORAGE_KEYS.messages, msgs);
+      await ghPutFile(GITHUB_CONFIG.messagesPath, msgs, commitMessage, 'messages');
+    }
+
+    async function syncUsersFromGithub() {
+      const { content } = await ghGetFile(GITHUB_CONFIG.usersPath, 'users');
+      if (content && typeof content === 'object' && !Array.isArray(content)) {
+        writeJson(STORAGE_KEYS.users, content);
+        return content;
+      }
+      return readJson(STORAGE_KEYS.users, {});
+    }
+
+    async function saveUsersToGithub(usersObj, commitMessage = 'Atualiza usuários') {
+      writeJson(STORAGE_KEYS.users, usersObj);
+      await ghPutFile(GITHUB_CONFIG.usersPath, usersObj, commitMessage, 'users');
+    }
+
     function addAdminLog(text) {
       const logs = readJson(STORAGE_KEYS.logs, []);
       logs.unshift(`[${formatExactDateTime()}] ${text}`);
       writeJson(STORAGE_KEYS.logs, logs.slice(0, 100));
     }
 
-    function registerOrTouchUser(userId, nick, theme) {
+    function upsertLocalUser(userId, nick, theme) {
       const users = readJson(STORAGE_KEYS.users, {});
       const existing = users[userId] || {};
       const nowMs = Date.now();
@@ -988,6 +1081,29 @@
       };
       writeJson(STORAGE_KEYS.users, users);
       return users[userId];
+    }
+
+    async function registerAndSyncUser(userId, nick, theme) {
+      const localRec = upsertLocalUser(userId, nick, theme);
+      try {
+        const remoteUsers = await syncUsersFromGithub();
+        const remoteExisting = remoteUsers[userId] || {};
+        const nowMs = Date.now();
+        remoteUsers[userId] = {
+          id: userId,
+          nick: remoteExisting.lockedNick || localRec.nick,
+          theme: remoteExisting.lockedTheme || localRec.theme,
+          lockedNick: remoteExisting.lockedNick || null,
+          lockedTheme: remoteExisting.lockedTheme || null,
+          lastSeenMs: nowMs,
+          lastSeenExact: formatExactDateTime(new Date(nowMs))
+        };
+        await saveUsersToGithub(remoteUsers, `Atualiza presença de ${userId}`);
+        return remoteUsers[userId];
+      } catch (err) {
+        console.warn('Falha ao sincronizar usuário no GitHub:', err);
+        return localRec;
+      }
     }
 
     function getGradClass(theme) {
@@ -1010,7 +1126,6 @@
         el.terminalDrawer.classList.remove('open');
       }
 
-      // Troca o cadeado branco pelo ícone clássico de log out (porta com setinha) quando autenticado
       if (isAdmin) {
         el.authFab.title = 'Sair do Modo Administrador';
         el.authFab.setAttribute('aria-label', 'Sair do Modo Administrador');
@@ -1077,7 +1192,8 @@
     function renderTopAndBanners() {
       const nick = localStorage.getItem(STORAGE_KEYS.nick) || '-';
       const userId = getOrCreateUserId();
-      const userRec = registerOrTouchUser(userId, nick, selectedTheme);
+      const users = readJson(STORAGE_KEYS.users, {});
+      const userRec = users[userId] || upsertLocalUser(userId, nick, selectedTheme);
       const effectiveNick = userRec.nick;
       const effectiveTheme = userRec.theme;
 
@@ -1118,7 +1234,6 @@
       const msgs = readJson(STORAGE_KEYS.messages, []);
       const users = readJson(STORAGE_KEYS.users, {});
       const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
-
 
       if (!msgs.length) {
         el.messages.innerHTML = `<div class="empty-state">Nenhuma mensagem por aqui ainda.</div>`;
@@ -1166,13 +1281,25 @@
       }).join('');
     }
 
-    function refreshAll() {
+    async function refreshAll() {
       renderTopAndBanners();
       renderIdsSidebar();
       renderMessages();
+
+      try {
+        await Promise.all([
+          syncMessagesFromGithub(),
+          syncUsersFromGithub()
+        ]);
+        renderTopAndBanners();
+        renderIdsSidebar();
+        renderMessages();
+      } catch (err) {
+        console.warn('Falha ao atualizar dados do GitHub:', err);
+      }
     }
 
-    function openChatScreen() {
+    async function openChatScreen() {
       const nick = (localStorage.getItem(STORAGE_KEYS.nick) || '').trim();
       if (!nick) {
         el.chatScreen.style.display = 'none';
@@ -1180,16 +1307,17 @@
         return;
       }
       const userId = getOrCreateUserId();
-      registerOrTouchUser(userId, nick, selectedTheme);
+      upsertLocalUser(userId, nick, selectedTheme);
       el.nickScreen.style.display = 'none';
       el.chatScreen.style.display = 'block';
       applyAdminState();
-      refreshAll();
+      await registerAndSyncUser(userId, nick, selectedTheme);
+      await refreshAll();
     }
 
-    function editMessage(msgId) {
+    async function editMessage(msgId) {
       if (!isAdmin) return;
-      const msgs = readJson(STORAGE_KEYS.messages, []);
+      const msgs = await syncMessagesFromGithub().catch(() => readJson(STORAGE_KEYS.messages, []));
       const idx = msgs.findIndex(item => item.id === msgId);
       if (idx === -1) return;
 
@@ -1200,17 +1328,17 @@
 
       msgs[idx].text = clean;
       msgs[idx].edited = true;
-      writeJson(STORAGE_KEYS.messages, msgs);
+      await saveMessagesToGithub(msgs, `Edita mensagem ${msgId}`);
       addAdminLog(`Editou mensagem de ${msgs[idx].nick} (${msgId})`);
       renderMessages();
     }
 
-    function deleteMessage(msgId) {
+    async function deleteMessage(msgId) {
       if (!isAdmin) return;
-      const msgs = readJson(STORAGE_KEYS.messages, []);
+      const msgs = await syncMessagesFromGithub().catch(() => readJson(STORAGE_KEYS.messages, []));
       const target = msgs.find(item => item.id === msgId);
       const filtered = msgs.filter(item => item.id !== msgId);
-      writeJson(STORAGE_KEYS.messages, filtered);
+      await saveMessagesToGithub(filtered, `Apaga mensagem ${msgId}`);
       addAdminLog(`Apagou mensagem de ${target ? target.nick : msgId}`);
       renderMessages();
     }
@@ -1230,14 +1358,17 @@
       currentFunctionKey = null;
     }
 
-    function openFunctionModal(fnKey) {
+    async function openFunctionModal(fnKey) {
       if (!isAdmin) return;
       currentFunctionKey = fnKey;
       el.terminalDrawer.classList.remove('open');
 
+      if (fnKey === 'manage-user' || fnKey === 'reset-user') {
+        await syncUsersFromGithub().catch(() => {});
+      }
+
       const users = readJson(STORAGE_KEYS.users, {});
       const userList = Object.values(users);
-      const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
       const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
       const blockedWords = readJson(STORAGE_KEYS.blockedWords, []);
       const pinnedMsg = localStorage.getItem(STORAGE_KEYS.pinnedMsg) || '';
@@ -1365,16 +1496,18 @@
       document.getElementById('fn-new-theme').value = u.theme || 'gold';
     }
 
-    function saveUserChanges() {
+    async function saveUserChanges() {
       const oldId = document.getElementById('fn-user-select').value;
       const nextIdRaw = (document.getElementById('fn-new-id').value || '').trim();
       const nextNick = (document.getElementById('fn-new-nick').value || '').trim();
       const nextTheme = document.getElementById('fn-new-theme').value === 'cyan' ? 'cyan' : 'gold';
 
       if (!oldId || !nextNick) return;
-      const nextId = nextIdRaw.startsWith('user_') ? nextIdRaw : `user_${nextIdRaw.replace(/^user_/, '') || Math.floor(100000 + Math.random() * 900000)}`;
+      const nextId = nextIdRaw.startsWith('user_')
+        ? nextIdRaw
+        : `user_${nextIdRaw.replace(/^user_/, '') || Math.floor(100000 + Math.random() * 900000)}`;
 
-      const users = readJson(STORAGE_KEYS.users, {});
+      const users = await syncUsersFromGithub().catch(() => readJson(STORAGE_KEYS.users, {}));
       const target = users[oldId];
       if (!target) return;
 
@@ -1387,7 +1520,7 @@
         lockedNick: nextNick,
         lockedTheme: nextTheme
       };
-      writeJson(STORAGE_KEYS.users, users);
+      await saveUsersToGithub(users, `Atualiza usuário ${oldId} -> ${nextId}`);
 
       const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
       if (blockedIds.includes(oldId) && oldId !== nextId) {
@@ -1402,7 +1535,7 @@
       }
 
       addAdminLog(`Atualizou ${oldId} -> ${nextId} (${nextNick}, ${nextTheme})`);
-      refreshAll();
+      await refreshAll();
       openFunctionModal('manage-user');
     }
 
@@ -1419,7 +1552,8 @@
         addAdminLog(`Desbloqueou ID ${uid}`);
       }
       writeJson(STORAGE_KEYS.blockedIds, blocked);
-      refreshAll();
+      renderTopAndBanners();
+      renderIdsSidebar();
     }
 
     function resetSelectedUserProfile() {
@@ -1438,7 +1572,8 @@
         return;
       }
       addAdminLog(`Redefiniu perfil de ${uid}`);
-      refreshAll();
+      renderTopAndBanners();
+      renderIdsSidebar();
       closeFunctionModal();
     }
 
@@ -1451,7 +1586,8 @@
         writeJson(STORAGE_KEYS.hiddenNicks, list);
         addAdminLog(`Ocultou nick "${val}"`);
       }
-      refreshAll();
+      renderIdsSidebar();
+      renderMessages();
       openFunctionModal('hidden-nicks');
     }
 
@@ -1459,7 +1595,8 @@
       const list = readJson(STORAGE_KEYS.hiddenNicks, []).filter(item => item !== nickName);
       writeJson(STORAGE_KEYS.hiddenNicks, list);
       addAdminLog(`Desocultou nick "${nickName}"`);
-      refreshAll();
+      renderIdsSidebar();
+      renderMessages();
       openFunctionModal('hidden-nicks');
     }
 
@@ -1519,8 +1656,8 @@
       addAdminLog('Baixou backup JSON do chat');
     }
 
-    function clearAllMessages() {
-      writeJson(STORAGE_KEYS.messages, []);
+    async function clearAllMessages() {
+      await saveMessagesToGithub([], 'Limpa todas as mensagens').catch(() => writeJson(STORAGE_KEYS.messages, []));
       addAdminLog('Limpou todas as mensagens do chat');
       renderMessages();
       closeFunctionModal();
@@ -1544,15 +1681,15 @@
       el.nickScreen.style.display = 'flex';
     });
 
-    el.refreshBtn.addEventListener('click', () => {
-      refreshAll();
+    el.refreshBtn.addEventListener('click', async () => {
+      await refreshAll();
     });
 
     el.idsSearchInput.addEventListener('input', () => {
       renderIdsSidebar();
     });
 
-    el.messageForm.addEventListener('submit', e => {
+    el.messageForm.addEventListener('submit', async e => {
       e.preventDefault();
       const text = (el.messageInput.value || '').trim();
       if (!text) return;
@@ -1588,22 +1725,34 @@
       }
 
       const nick = localStorage.getItem(STORAGE_KEYS.nick) || 'Anônimo';
-      const userRec = registerOrTouchUser(userId, nick, selectedTheme);
+      const userRec = await registerAndSyncUser(userId, nick, selectedTheme);
 
-      const msgs = readJson(STORAGE_KEYS.messages, []);
-      msgs.push({
+      const newMsg = {
         id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         userId,
         nick: userRec.nick,
         theme: userRec.theme,
         text,
         time: formatShortTime(new Date())
-      });
-      writeJson(STORAGE_KEYS.messages, msgs);
-      localStorage.setItem(STORAGE_KEYS.lastSent, String(Date.now()));
+      };
 
       el.messageInput.value = '';
-      refreshAll();
+      localStorage.setItem(STORAGE_KEYS.lastSent, String(Date.now()));
+
+      try {
+        const latestMsgs = await syncMessagesFromGithub();
+        latestMsgs.push(newMsg);
+        await saveMessagesToGithub(latestMsgs, `Nova mensagem de ${userRec.nick}`);
+      } catch (err) {
+        console.warn('Falha ao salvar mensagem no GitHub, mantendo localmente:', err);
+        const localMsgs = readJson(STORAGE_KEYS.messages, []);
+        localMsgs.push(newMsg);
+        writeJson(STORAGE_KEYS.messages, localMsgs);
+      }
+
+      renderTopAndBanners();
+      renderIdsSidebar();
+      renderMessages();
       el.messages.scrollTop = el.messages.scrollHeight;
     });
 
@@ -1612,19 +1761,21 @@
         isAdmin = false;
         localStorage.setItem(STORAGE_KEYS.admin, 'false');
         applyAdminState();
-        refreshAll();
+        renderTopAndBanners();
+        renderIdsSidebar();
+        renderMessages();
         return;
       }
       openPasswordModal();
     });
 
-    el.confirmPasswordBtn.addEventListener('click', () => {
+    el.confirmPasswordBtn.addEventListener('click', async () => {
       if (el.adminPasswordInput.value === ADMIN_PASS) {
         isAdmin = true;
         localStorage.setItem(STORAGE_KEYS.admin, 'true');
         closePasswordModal();
         applyAdminState();
-        refreshAll();
+        await refreshAll();
       } else {
         alert('Senha incorreta.');
       }
@@ -1647,9 +1798,9 @@
     selectNickTheme(selectedTheme);
     applyAdminState();
     openChatScreen();
-    setInterval(() => {
+    setInterval(async () => {
       if (el.chatScreen.style.display === 'block') {
-        renderIdsSidebar();
+        await refreshAll();
       }
     }, 15000);
   </script>
