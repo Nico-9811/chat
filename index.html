@@ -16,8 +16,8 @@
       --muted: #8e929b;
       --accent-green: #22c55e;
       --accent-cyan: #38bdf8;
-      --grad-gold: linear-gradient(135deg, #fde047 0%, #eab308 42%, #854d0e 78%, #1c1406 100%);
-      --grad-crimson: linear-gradient(135deg, #f87171 0%, #dc2626 42%, #7f1d1d 78%, #1a0707 100%);
+      --grad-gold: linear-gradient(135deg, #fde68a 0%, #f59e0b 48%, #b45309 100%);
+      --grad-crimson: linear-gradient(135deg, #fca5a5 0%, #ef4444 48%, #991b1b 100%);
     }
 
     * {
@@ -43,7 +43,7 @@
       justify-content: center;
       height: 100vh;
       padding: 20px;
-      background: radial-gradient(circle at top, rgba(234, 179, 8, 0.06), transparent 45%), var(--bg);
+      background: radial-gradient(circle at top, rgba(245, 158, 11, 0.06), transparent 45%), var(--bg);
     }
 
     .nick-wrapper {
@@ -176,7 +176,8 @@
     .theme-sample {
       font-size: 14px;
       font-weight: 700;
-      line-height: 1.2;
+      line-height: 1.25;
+      width: fit-content;
     }
 
     .theme-name {
@@ -184,19 +185,23 @@
       color: var(--muted);
     }
 
-    /* Estilos de gradiente para o nick */
+    /* Estilos de gradiente para o nick (sem branco) */
     .nick-grad-gold {
-      background: var(--grad-gold);
+      display: inline-block;
+      background-image: var(--grad-gold);
       -webkit-background-clip: text;
       background-clip: text;
-      color: transparent;
+      -webkit-text-fill-color: transparent;
+      color: #f59e0b;
     }
 
     .nick-grad-crimson {
-      background: var(--grad-crimson);
+      display: inline-block;
+      background-image: var(--grad-crimson);
       -webkit-background-clip: text;
       background-clip: text;
-      color: transparent;
+      -webkit-text-fill-color: transparent;
+      color: #ef4444;
     }
 
     /* Tela do Chat */
@@ -322,7 +327,7 @@
     .msg-nick {
       font-size: 14px;
       font-weight: 700;
-      color: var(--text);
+      line-height: 1.25;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -477,10 +482,10 @@
 
     function aplicarClasseGradiente(el, grad) {
       el.classList.remove("nick-grad-gold", "nick-grad-crimson");
-      if (grad === "gold") {
-        el.classList.add("nick-grad-gold");
-      } else if (grad === "crimson") {
+      if (grad === "crimson") {
         el.classList.add("nick-grad-crimson");
+      } else {
+        el.classList.add("nick-grad-gold");
       }
     }
 
@@ -582,9 +587,7 @@
         const nickEl = document.createElement("span");
         nickEl.className = "msg-nick";
         nickEl.textContent = m.nick;
-        if (m.gradiente) {
-          aplicarClasseGradiente(nickEl, m.gradiente);
-        }
+        aplicarClasseGradiente(nickEl, m.gradiente || "gold");
 
         const timeEl = document.createElement("span");
         timeEl.className = "msg-time";
