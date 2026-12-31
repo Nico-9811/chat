@@ -229,16 +229,20 @@
     }
 
     /* Coluna esquerda: Lista de IDs no tema escuro padrão */
-    .ids-sidebar {
+ .ids-sidebar {
+      display: none;
       width: 265px;
       min-width: 265px;
       background: var(--surface);
       border-right: 1px solid var(--border);
       padding: 16px 14px;
-      display: flex;
       flex-direction: column;
       gap: 12px;
       overflow: hidden;
+    }
+
+    body.admin-mode .ids-sidebar {
+      display: flex;
     }
 
     .ids-header {
