@@ -37,7 +37,6 @@
       overflow: hidden;
     }
 
-    /* Tela de Nick */
     #nick-screen {
       display: flex;
       align-items: center;
@@ -214,7 +213,6 @@
       color: #00d4ff;
     }
 
-    /* Tela principal */
     #chat-screen {
       display: none;
       height: 100vh;
@@ -228,7 +226,6 @@
       width: 100%;
     }
 
-    /* Barra de IDs: visível apenas no modo admin */
     .ids-sidebar {
       display: none;
       width: 265px;
@@ -333,7 +330,6 @@
       color: var(--muted);
     }
 
-    /* Coluna central do chat */
     .chat-main {
       flex: 1;
       display: flex;
@@ -862,8 +858,7 @@
       owner: 'nicolas10112011-jpg',
       repo: 'chat',
       branch: 'main',
-      messagesPath: 'mensagens.json',
-      usersPath: 'usuarios.json',
+      statePath: 'chat-estado.json',
       token: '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'
     };
 
@@ -872,25 +867,27 @@
       theme: 'chat_nick_theme',
       userId: 'chat_user_id',
       admin: 'chat_is_admin',
-      messages: 'chat_messages_data',
-      users: 'chat_registered_users',
-      blockedIds: 'chat_blocked_ids',
-      hiddenNicks: 'chat_hidden_nicks',
-      blockedWords: 'chat_blocked_words',
-      pinnedMsg: 'chat_pinned_msg',
-      paused: 'chat_is_paused',
-      slowmode: 'chat_slowmode_sec',
-      logs: 'chat_admin_logs',
+      stateCache: 'chat_global_state_cache',
       lastSent: 'chat_last_sent_at'
+    };
+
+    const DEFAULT_STATE = {
+      messages: [],
+      users: {},
+      pinnedMsg: '',
+      blockedIds: [],
+      hiddenNicks: [],
+      blockedWords: [],
+      paused: false,
+      slowmode: 0,
+      logs: []
     };
 
     let selectedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'gold';
     let isAdmin = localStorage.getItem(STORAGE_KEYS.admin) === 'true';
     let currentFunctionKey = null;
-    let ghShas = {
-      messages: null,
-      users: null
-    };
+    let stateSha = null;
+    let state = loadCachedState();
 
     const el = {
       nickScreen: document.getElementById('nick-screen'),
@@ -922,17 +919,33 @@
       functionModalBody: document.getElementById('function-modal-body')
     };
 
-    function readJson(key, fallback) {
+    function normalizeState(raw) {
+      const obj = raw && typeof raw === 'object' ? raw : {};
+      return {
+        messages: Array.isArray(obj.messages) ? obj.messages : [],
+        users: obj.users && typeof obj.users === 'object' && !Array.isArray(obj.users) ? obj.users : {},
+        pinnedMsg: typeof obj.pinnedMsg === 'string' ? obj.pinnedMsg : '',
+        blockedIds: Array.isArray(obj.blockedIds) ? obj.blockedIds : [],
+        hiddenNicks: Array.isArray(obj.hiddenNicks) ? obj.hiddenNicks : [],
+        blockedWords: Array.isArray(obj.blockedWords) ? obj.blockedWords : [],
+        paused: Boolean(obj.paused),
+        slowmode: Math.max(0, Number(obj.slowmode || 0)),
+        logs: Array.isArray(obj.logs) ? obj.logs : []
+      };
+    }
+
+    function loadCachedState() {
       try {
-        const raw = localStorage.getItem(key);
-        return raw ? JSON.parse(raw) : fallback;
+        const raw = localStorage.getItem(STORAGE_KEYS.stateCache);
+        return normalizeState(raw ? JSON.parse(raw) : DEFAULT_STATE);
       } catch {
-        return fallback;
+        return { ...DEFAULT_STATE };
       }
     }
 
-    function writeJson(key, value) {
-      localStorage.setItem(key, JSON.stringify(value));
+    function saveCachedState(nextState) {
+      state = normalizeState(nextState);
+      localStorage.setItem(STORAGE_KEYS.stateCache, JSON.stringify(state));
     }
 
     function escapeHtml(str) {
@@ -971,139 +984,122 @@
       return uid;
     }
 
-    async function ghGetFile(path, shaKey) {
-      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${path}?ref=${GITHUB_CONFIG.branch}&t=${Date.now()}`;
-      const headers = {
-        'Accept': 'application/vnd.github+json',
-        'Authorization': `Bearer ${GITHUB_CONFIG.token}`
-      };
+    async function fetchRemoteState() {
+      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${GITHUB_CONFIG.statePath}?ref=${GITHUB_CONFIG.branch}&t=${Date.now()}`;
+      const res = await fetch(url, {
+        headers: {
+          'Accept': 'application/vnd.github+json',
+          'Authorization': `Bearer ${GITHUB_CONFIG.token}`
+        }
+      });
 
-      const res = await fetch(url, { headers });
-      if (res.status === 404) {
-        if (shaKey) ghShas[shaKey] = null;
-        return { content: null, sha: null };
-      }
       if (!res.ok) {
-        throw new Error(`Erro ao ler ${path} (${res.status})`);
+        throw new Error(`Falha ao ler ${GITHUB_CONFIG.statePath} (${res.status})`);
       }
 
       const data = await res.json();
-      if (shaKey) ghShas[shaKey] = data.sha;
+      stateSha = data.sha;
       const decoded = decodeURIComponent(escape(atob(data.content.replace(/\n/g, ''))));
-      return { content: JSON.parse(decoded), sha: data.sha };
+      const parsed = normalizeState(JSON.parse(decoded));
+      saveCachedState(parsed);
+      return parsed;
     }
 
-    async function ghPutFile(path, jsonData, commitMessage, shaKey) {
-      let sha = shaKey ? ghShas[shaKey] : null;
-      if (!sha) {
-        const current = await ghGetFile(path, shaKey);
-        sha = current.sha;
+    async function pushRemoteState(nextState, commitMessage = 'Atualiza chat-estado.json') {
+      const cleanState = normalizeState(nextState);
+      if (!stateSha) {
+        await fetchRemoteState();
       }
 
-      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${path}`;
-      const jsonStr = JSON.stringify(jsonData, null, 2);
+      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${GITHUB_CONFIG.statePath}`;
+      const jsonStr = JSON.stringify(cleanState, null, 2);
       const encoded = btoa(unescape(encodeURIComponent(jsonStr)));
 
-      const body = {
-        message: commitMessage,
-        content: encoded,
-        branch: GITHUB_CONFIG.branch
-      };
-      if (sha) body.sha = sha;
-
-      const res = await fetch(url, {
+      let res = await fetch(url, {
         method: 'PUT',
         headers: {
           'Accept': 'application/vnd.github+json',
           'Authorization': `Bearer ${GITHUB_CONFIG.token}`,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify({
+          message: commitMessage,
+          content: encoded,
+          sha: stateSha,
+          branch: GITHUB_CONFIG.branch
+        })
       });
 
+      if (res.status === 409 || res.status === 422) {
+        await fetchRemoteState();
+        res = await fetch(url, {
+          method: 'PUT',
+          headers: {
+            'Accept': 'application/vnd.github+json',
+            'Authorization': `Bearer ${GITHUB_CONFIG.token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: commitMessage,
+            content: encoded,
+            sha: stateSha,
+            branch: GITHUB_CONFIG.branch
+          })
+        });
+      }
+
       if (!res.ok) {
-        throw new Error(`Erro ao salvar ${path} (${res.status})`);
+        throw new Error(`Falha ao salvar ${GITHUB_CONFIG.statePath} (${res.status})`);
       }
 
-      const result = await res.json();
-      if (shaKey && result.content && result.content.sha) {
-        ghShas[shaKey] = result.content.sha;
+      const updated = await res.json();
+      if (updated.content && updated.content.sha) {
+        stateSha = updated.content.sha;
       }
-      return result;
+      saveCachedState(cleanState);
+      return cleanState;
     }
 
-    async function syncMessagesFromGithub() {
-      const { content } = await ghGetFile(GITHUB_CONFIG.messagesPath, 'messages');
-      if (Array.isArray(content)) {
-        writeJson(STORAGE_KEYS.messages, content);
-        return content;
+    async function mutateRemoteState(mutatorFn, commitMessage) {
+      let fresh;
+      try {
+        fresh = await fetchRemoteState();
+      } catch {
+        fresh = normalizeState(state);
       }
-      return readJson(STORAGE_KEYS.messages, []);
-    }
+      const draft = normalizeState(JSON.parse(JSON.stringify(fresh)));
+      const result = await mutatorFn(draft);
+      const finalState = result && typeof result === 'object' && 'messages' in result ? result : draft;
+      saveCachedState(finalState);
 
-    async function saveMessagesToGithub(msgs, commitMessage = 'Atualiza mensagens') {
-      writeJson(STORAGE_KEYS.messages, msgs);
-      await ghPutFile(GITHUB_CONFIG.messagesPath, msgs, commitMessage, 'messages');
-    }
-
-    async function syncUsersFromGithub() {
-      const { content } = await ghGetFile(GITHUB_CONFIG.usersPath, 'users');
-      if (content && typeof content === 'object' && !Array.isArray(content)) {
-        writeJson(STORAGE_KEYS.users, content);
-        return content;
+      try {
+        await pushRemoteState(finalState, commitMessage);
+      } catch (err) {
+        alert(`Erro ao sincronizar no GitHub: ${err.message}`);
       }
-      return readJson(STORAGE_KEYS.users, {});
+      return finalState;
     }
 
-    async function saveUsersToGithub(usersObj, commitMessage = 'Atualiza usuários') {
-      writeJson(STORAGE_KEYS.users, usersObj);
-      await ghPutFile(GITHUB_CONFIG.usersPath, usersObj, commitMessage, 'users');
+    function appendLogEntry(draft, text) {
+      draft.logs = [`[${formatExactDateTime()}] ${text}`, ...(draft.logs || [])].slice(0, 100);
     }
 
-    function addAdminLog(text) {
-      const logs = readJson(STORAGE_KEYS.logs, []);
-      logs.unshift(`[${formatExactDateTime()}] ${text}`);
-      writeJson(STORAGE_KEYS.logs, logs.slice(0, 100));
-    }
-
-    function upsertLocalUser(userId, nick, theme) {
-      const users = readJson(STORAGE_KEYS.users, {});
-      const existing = users[userId] || {};
+    function upsertUserInDraft(draft, userId, nick, theme) {
+      const existing = draft.users[userId] || {};
       const nowMs = Date.now();
-      users[userId] = {
+      const effectiveNick = existing.lockedNick || nick || existing.nick || 'Sem Nick';
+      const effectiveTheme = existing.lockedTheme || theme || existing.theme || 'gold';
+
+      draft.users[userId] = {
         id: userId,
-        nick: existing.lockedNick || nick || existing.nick || 'Sem Nick',
-        theme: existing.lockedTheme || theme || existing.theme || 'gold',
+        nick: effectiveNick,
+        theme: effectiveTheme,
         lockedNick: existing.lockedNick || null,
         lockedTheme: existing.lockedTheme || null,
         lastSeenMs: nowMs,
         lastSeenExact: formatExactDateTime(new Date(nowMs))
       };
-      writeJson(STORAGE_KEYS.users, users);
-      return users[userId];
-    }
-
-    async function registerAndSyncUser(userId, nick, theme) {
-      const localRec = upsertLocalUser(userId, nick, theme);
-      try {
-        const remoteUsers = await syncUsersFromGithub();
-        const remoteExisting = remoteUsers[userId] || {};
-        const nowMs = Date.now();
-        remoteUsers[userId] = {
-          id: userId,
-          nick: remoteExisting.lockedNick || localRec.nick,
-          theme: remoteExisting.lockedTheme || localRec.theme,
-          lockedNick: remoteExisting.lockedNick || null,
-          lockedTheme: remoteExisting.lockedTheme || null,
-          lastSeenMs: nowMs,
-          lastSeenExact: formatExactDateTime(new Date(nowMs))
-        };
-        await saveUsersToGithub(remoteUsers, `Atualiza presença de ${userId}`);
-        return remoteUsers[userId];
-      } catch (err) {
-        console.warn('Falha ao sincronizar usuário no GitHub:', err);
-        return localRec;
-      }
+      return draft.users[userId];
     }
 
     function getGradClass(theme) {
@@ -1145,15 +1141,14 @@
     }
 
     function renderIdsSidebar() {
-      const users = readJson(STORAGE_KEYS.users, {});
-      const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
-      const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
       const query = (el.idsSearchInput.value || '').trim().toLowerCase();
       const nowMs = Date.now();
 
-      const list = Object.values(users)
+      const list = Object.values(state.users || {})
         .filter(u => {
-          const isHidden = hiddenNicks.some(h => h.toLowerCase() === String(u.nick || '').toLowerCase());
+          const isHidden = (state.hiddenNicks || []).some(
+            h => h.toLowerCase() === String(u.nick || '').toLowerCase()
+          );
           if (isHidden && !isAdmin) return false;
           if (!query) return true;
           return (
@@ -1173,8 +1168,10 @@
       el.idsList.innerHTML = list.map(u => {
         const diffSec = Math.floor((nowMs - (u.lastSeenMs || nowMs)) / 1000);
         const isOnline = diffSec <= 120;
-        const isBlocked = blockedIds.includes(u.id);
-        const isHidden = hiddenNicks.some(h => h.toLowerCase() === String(u.nick || '').toLowerCase());
+        const isBlocked = (state.blockedIds || []).includes(u.id);
+        const isHidden = (state.hiddenNicks || []).some(
+          h => h.toLowerCase() === String(u.nick || '').toLowerCase()
+        );
 
         return `
           <div class="id-item">
@@ -1192,26 +1189,25 @@
     function renderTopAndBanners() {
       const nick = localStorage.getItem(STORAGE_KEYS.nick) || '-';
       const userId = getOrCreateUserId();
-      const users = readJson(STORAGE_KEYS.users, {});
-      const userRec = users[userId] || upsertLocalUser(userId, nick, selectedTheme);
-      const effectiveNick = userRec.nick;
-      const effectiveTheme = userRec.theme;
+      const userRec = (state.users && state.users[userId]) || {
+        id: userId,
+        nick,
+        theme: selectedTheme
+      };
 
-      el.currentNick.textContent = effectiveNick;
-      el.currentNick.className = `stat-value ${getGradClass(effectiveTheme)}`;
+      el.currentNick.textContent = userRec.nick;
+      el.currentNick.className = `stat-value ${getGradClass(userRec.theme)}`;
 
-      const pinned = localStorage.getItem(STORAGE_KEYS.pinnedMsg) || '';
-      if (pinned.trim()) {
+      if ((state.pinnedMsg || '').trim()) {
         el.pinnedBanner.style.display = 'block';
-        el.pinnedBanner.textContent = `Fixado: ${pinned}`;
+        el.pinnedBanner.textContent = `Fixado: ${state.pinnedMsg}`;
       } else {
         el.pinnedBanner.style.display = 'none';
       }
 
-      const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
-      const isBlocked = blockedIds.includes(userId);
-      const isPaused = localStorage.getItem(STORAGE_KEYS.paused) === 'true';
-      const slowmodeSec = Number(localStorage.getItem(STORAGE_KEYS.slowmode) || '0');
+      const isBlocked = (state.blockedIds || []).includes(userId);
+      const isPaused = Boolean(state.paused);
+      const slowmodeSec = Number(state.slowmode || 0);
 
       const notices = [];
       if (isBlocked) notices.push('Seu ID está bloqueado de enviar mensagens.');
@@ -1231,20 +1227,19 @@
     }
 
     function renderMessages() {
-      const msgs = readJson(STORAGE_KEYS.messages, []);
-      const users = readJson(STORAGE_KEYS.users, {});
-      const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
-
+      const msgs = state.messages || [];
       if (!msgs.length) {
         el.messages.innerHTML = `<div class="empty-state">Nenhuma mensagem por aqui ainda.</div>`;
         return;
       }
 
       el.messages.innerHTML = msgs.map(m => {
-        const linkedUser = m.userId && users[m.userId] ? users[m.userId] : null;
+        const linkedUser = m.userId && state.users ? state.users[m.userId] : null;
         const displayNick = linkedUser ? linkedUser.nick : m.nick;
         const displayTheme = linkedUser ? linkedUser.theme : m.theme;
-        const isHidden = hiddenNicks.some(h => h.toLowerCase() === String(displayNick || '').toLowerCase());
+        const isHidden = (state.hiddenNicks || []).some(
+          h => h.toLowerCase() === String(displayNick || '').toLowerCase()
+        );
 
         if (isHidden && !isAdmin) return '';
 
@@ -1281,21 +1276,19 @@
       }).join('');
     }
 
-    async function refreshAll() {
+    function renderAllFromCache() {
       renderTopAndBanners();
       renderIdsSidebar();
       renderMessages();
+    }
 
+    async function refreshAll() {
+      renderAllFromCache();
       try {
-        await Promise.all([
-          syncMessagesFromGithub(),
-          syncUsersFromGithub()
-        ]);
-        renderTopAndBanners();
-        renderIdsSidebar();
-        renderMessages();
+        await fetchRemoteState();
+        renderAllFromCache();
       } catch (err) {
-        console.warn('Falha ao atualizar dados do GitHub:', err);
+        console.warn('Erro ao atualizar chat-estado.json:', err);
       }
     }
 
@@ -1306,40 +1299,50 @@
         el.nickScreen.style.display = 'flex';
         return;
       }
+
       const userId = getOrCreateUserId();
-      upsertLocalUser(userId, nick, selectedTheme);
       el.nickScreen.style.display = 'none';
       el.chatScreen.style.display = 'block';
       applyAdminState();
-      await registerAndSyncUser(userId, nick, selectedTheme);
-      await refreshAll();
+      renderAllFromCache();
+
+      await mutateRemoteState(draft => {
+        upsertUserInDraft(draft, userId, nick, selectedTheme);
+      }, `Atualiza presença de ${userId}`);
+
+      renderAllFromCache();
     }
 
     async function editMessage(msgId) {
       if (!isAdmin) return;
-      const msgs = await syncMessagesFromGithub().catch(() => readJson(STORAGE_KEYS.messages, []));
-      const idx = msgs.findIndex(item => item.id === msgId);
-      if (idx === -1) return;
+      const current = (state.messages || []).find(item => item.id === msgId);
+      if (!current) return;
 
-      const updated = prompt('Editar mensagem:', msgs[idx].text);
+      const updated = prompt('Editar mensagem:', current.text);
       if (updated === null) return;
       const clean = updated.trim();
       if (!clean) return;
 
-      msgs[idx].text = clean;
-      msgs[idx].edited = true;
-      await saveMessagesToGithub(msgs, `Edita mensagem ${msgId}`);
-      addAdminLog(`Editou mensagem de ${msgs[idx].nick} (${msgId})`);
+      await mutateRemoteState(draft => {
+        const idx = draft.messages.findIndex(item => item.id === msgId);
+        if (idx !== -1) {
+          draft.messages[idx].text = clean;
+          draft.messages[idx].edited = true;
+          appendLogEntry(draft, `Editou mensagem de ${draft.messages[idx].nick} (${msgId})`);
+        }
+      }, `Edita mensagem ${msgId}`);
+
       renderMessages();
     }
 
     async function deleteMessage(msgId) {
       if (!isAdmin) return;
-      const msgs = await syncMessagesFromGithub().catch(() => readJson(STORAGE_KEYS.messages, []));
-      const target = msgs.find(item => item.id === msgId);
-      const filtered = msgs.filter(item => item.id !== msgId);
-      await saveMessagesToGithub(filtered, `Apaga mensagem ${msgId}`);
-      addAdminLog(`Apagou mensagem de ${target ? target.nick : msgId}`);
+      await mutateRemoteState(draft => {
+        const target = draft.messages.find(item => item.id === msgId);
+        draft.messages = draft.messages.filter(item => item.id !== msgId);
+        appendLogEntry(draft, `Apagou mensagem de ${target ? target.nick : msgId}`);
+      }, `Apaga mensagem ${msgId}`);
+
       renderMessages();
     }
 
@@ -1363,18 +1366,18 @@
       currentFunctionKey = fnKey;
       el.terminalDrawer.classList.remove('open');
 
-      if (fnKey === 'manage-user' || fnKey === 'reset-user') {
-        await syncUsersFromGithub().catch(() => {});
-      }
+      try {
+        await fetchRemoteState();
+        renderAllFromCache();
+      } catch {}
 
-      const users = readJson(STORAGE_KEYS.users, {});
-      const userList = Object.values(users);
-      const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
-      const blockedWords = readJson(STORAGE_KEYS.blockedWords, []);
-      const pinnedMsg = localStorage.getItem(STORAGE_KEYS.pinnedMsg) || '';
-      const isPaused = localStorage.getItem(STORAGE_KEYS.paused) === 'true';
-      const slowmodeSec = Number(localStorage.getItem(STORAGE_KEYS.slowmode) || '0');
-      const logs = readJson(STORAGE_KEYS.logs, []);
+      const userList = Object.values(state.users || {});
+      const hiddenNicks = state.hiddenNicks || [];
+      const blockedWords = state.blockedWords || [];
+      const pinnedMsg = state.pinnedMsg || '';
+      const isPaused = Boolean(state.paused);
+      const slowmodeSec = Number(state.slowmode || 0);
+      const logs = state.logs || [];
 
       const userOptionsHtml = userList.length
         ? userList.map(u => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.id)} — ${escapeHtml(u.nick)}</option>`).join('')
@@ -1488,8 +1491,7 @@
     function syncManageUserFields() {
       const select = document.getElementById('fn-user-select');
       if (!select) return;
-      const users = readJson(STORAGE_KEYS.users, {});
-      const u = users[select.value];
+      const u = state.users && state.users[select.value];
       if (!u) return;
       document.getElementById('fn-new-id').value = u.id;
       document.getElementById('fn-new-nick').value = u.nick;
@@ -1507,26 +1509,23 @@
         ? nextIdRaw
         : `user_${nextIdRaw.replace(/^user_/, '') || Math.floor(100000 + Math.random() * 900000)}`;
 
-      const users = await syncUsersFromGithub().catch(() => readJson(STORAGE_KEYS.users, {}));
-      const target = users[oldId];
-      if (!target) return;
-
-      delete users[oldId];
-      users[nextId] = {
-        ...target,
-        id: nextId,
-        nick: nextNick,
-        theme: nextTheme,
-        lockedNick: nextNick,
-        lockedTheme: nextTheme
-      };
-      await saveUsersToGithub(users, `Atualiza usuário ${oldId} -> ${nextId}`);
-
-      const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
-      if (blockedIds.includes(oldId) && oldId !== nextId) {
-        const updatedBlocked = blockedIds.filter(id => id !== oldId).concat(nextId);
-        writeJson(STORAGE_KEYS.blockedIds, updatedBlocked);
-      }
+      await mutateRemoteState(draft => {
+        const target = draft.users[oldId];
+        if (!target) return;
+        delete draft.users[oldId];
+        draft.users[nextId] = {
+          ...target,
+          id: nextId,
+          nick: nextNick,
+          theme: nextTheme,
+          lockedNick: nextNick,
+          lockedTheme: nextTheme
+        };
+        if (draft.blockedIds.includes(oldId) && oldId !== nextId) {
+          draft.blockedIds = draft.blockedIds.filter(id => id !== oldId).concat(nextId);
+        }
+        appendLogEntry(draft, `Atualizou ${oldId} -> ${nextId} (${nextNick}, ${nextTheme})`);
+      }, `Atualiza usuário ${oldId}`);
 
       if (localStorage.getItem(STORAGE_KEYS.userId) === oldId) {
         localStorage.setItem(STORAGE_KEYS.userId, nextId);
@@ -1534,131 +1533,151 @@
         selectNickTheme(nextTheme);
       }
 
-      addAdminLog(`Atualizou ${oldId} -> ${nextId} (${nextNick}, ${nextTheme})`);
-      await refreshAll();
+      renderAllFromCache();
       openFunctionModal('manage-user');
     }
 
-    function toggleBlockSelectedUser() {
+    async function toggleBlockSelectedUser() {
       const uid = document.getElementById('fn-user-select').value;
       if (!uid) return;
-      const blocked = readJson(STORAGE_KEYS.blockedIds, []);
-      const idx = blocked.indexOf(uid);
-      if (idx === -1) {
-        blocked.push(uid);
-        addAdminLog(`Bloqueou ID ${uid}`);
-      } else {
-        blocked.splice(idx, 1);
-        addAdminLog(`Desbloqueou ID ${uid}`);
-      }
-      writeJson(STORAGE_KEYS.blockedIds, blocked);
-      renderTopAndBanners();
-      renderIdsSidebar();
+
+      await mutateRemoteState(draft => {
+        const idx = draft.blockedIds.indexOf(uid);
+        if (idx === -1) {
+          draft.blockedIds.push(uid);
+          appendLogEntry(draft, `Bloqueou ID ${uid}`);
+        } else {
+          draft.blockedIds.splice(idx, 1);
+          appendLogEntry(draft, `Desbloqueou ID ${uid}`);
+        }
+      }, `Altera bloqueio de ${uid}`);
+
+      renderAllFromCache();
     }
 
-    function resetSelectedUserProfile() {
+    async function resetSelectedUserProfile() {
       const uid = document.getElementById('fn-reset-select').value;
       if (!uid) return;
-      const users = readJson(STORAGE_KEYS.users, {});
-      if (users[uid]) {
-        users[uid].lockedNick = null;
-        users[uid].lockedTheme = null;
-        writeJson(STORAGE_KEYS.users, users);
-      }
+
+      await mutateRemoteState(draft => {
+        if (draft.users[uid]) {
+          draft.users[uid].lockedNick = null;
+          draft.users[uid].lockedTheme = null;
+        }
+        appendLogEntry(draft, `Redefiniu perfil de ${uid}`);
+      }, `Redefine perfil de ${uid}`);
+
       if (localStorage.getItem(STORAGE_KEYS.userId) === uid) {
         localStorage.removeItem(STORAGE_KEYS.nick);
         closeFunctionModal();
         openChatScreen();
         return;
       }
-      addAdminLog(`Redefiniu perfil de ${uid}`);
-      renderTopAndBanners();
-      renderIdsSidebar();
+
+      renderAllFromCache();
       closeFunctionModal();
     }
 
-    function addHiddenNick() {
+    async function addHiddenNick() {
       const val = (document.getElementById('fn-hide-nick-input').value || '').trim();
       if (!val) return;
-      const list = readJson(STORAGE_KEYS.hiddenNicks, []);
-      if (!list.some(item => item.toLowerCase() === val.toLowerCase())) {
-        list.push(val);
-        writeJson(STORAGE_KEYS.hiddenNicks, list);
-        addAdminLog(`Ocultou nick "${val}"`);
-      }
-      renderIdsSidebar();
-      renderMessages();
+
+      await mutateRemoteState(draft => {
+        if (!draft.hiddenNicks.some(item => item.toLowerCase() === val.toLowerCase())) {
+          draft.hiddenNicks.push(val);
+          appendLogEntry(draft, `Ocultou nick "${val}"`);
+        }
+      }, `Oculta nick ${val}`);
+
+      renderAllFromCache();
       openFunctionModal('hidden-nicks');
     }
 
-    function unhideNick(nickName) {
-      const list = readJson(STORAGE_KEYS.hiddenNicks, []).filter(item => item !== nickName);
-      writeJson(STORAGE_KEYS.hiddenNicks, list);
-      addAdminLog(`Desocultou nick "${nickName}"`);
-      renderIdsSidebar();
-      renderMessages();
+    async function unhideNick(nickName) {
+      await mutateRemoteState(draft => {
+        draft.hiddenNicks = draft.hiddenNicks.filter(item => item !== nickName);
+        appendLogEntry(draft, `Desocultou nick "${nickName}"`);
+      }, `Desoculta nick ${nickName}`);
+
+      renderAllFromCache();
       openFunctionModal('hidden-nicks');
     }
 
-    function addBlockedWord() {
+    async function addBlockedWord() {
       const val = (document.getElementById('fn-word-input').value || '').trim().toLowerCase();
       if (!val) return;
-      const list = readJson(STORAGE_KEYS.blockedWords, []);
-      if (!list.includes(val)) {
-        list.push(val);
-        writeJson(STORAGE_KEYS.blockedWords, list);
-        addAdminLog(`Bloqueou palavra "${val}"`);
-      }
+
+      await mutateRemoteState(draft => {
+        if (!draft.blockedWords.includes(val)) {
+          draft.blockedWords.push(val);
+          appendLogEntry(draft, `Bloqueou palavra "${val}"`);
+        }
+      }, `Bloqueia palavra ${val}`);
+
       openFunctionModal('blocked-words');
     }
 
-    function removeBlockedWord(word) {
-      const list = readJson(STORAGE_KEYS.blockedWords, []).filter(item => item !== word);
-      writeJson(STORAGE_KEYS.blockedWords, list);
-      addAdminLog(`Removeu palavra bloqueada "${word}"`);
+    async function removeBlockedWord(word) {
+      await mutateRemoteState(draft => {
+        draft.blockedWords = draft.blockedWords.filter(item => item !== word);
+        appendLogEntry(draft, `Removeu palavra bloqueada "${word}"`);
+      }, `Remove palavra ${word}`);
+
       openFunctionModal('blocked-words');
     }
 
-    function savePinnedMsg() {
+    async function savePinnedMsg() {
       const val = (document.getElementById('fn-pinned-input').value || '').trim();
-      localStorage.setItem(STORAGE_KEYS.pinnedMsg, val);
-      addAdminLog(val ? `Fixou aviso: "${val}"` : 'Removeu aviso fixado');
+
+      await mutateRemoteState(draft => {
+        draft.pinnedMsg = val;
+        appendLogEntry(draft, val ? `Fixou aviso: "${val}"` : 'Removeu aviso fixado');
+      }, 'Atualiza mensagem fixada');
+
       renderTopAndBanners();
       closeFunctionModal();
     }
 
-    function clearPinnedMsg() {
-      localStorage.removeItem(STORAGE_KEYS.pinnedMsg);
-      addAdminLog('Removeu aviso fixado');
+    async function clearPinnedMsg() {
+      await mutateRemoteState(draft => {
+        draft.pinnedMsg = '';
+        appendLogEntry(draft, 'Removeu aviso fixado');
+      }, 'Remove mensagem fixada');
+
       renderTopAndBanners();
       openFunctionModal('pinned-msg');
     }
 
-    function saveChatFlow() {
+    async function saveChatFlow() {
       const paused = document.getElementById('fn-paused-select').value === 'true';
       const slow = Math.max(0, Number(document.getElementById('fn-slowmode-input').value || '0'));
-      localStorage.setItem(STORAGE_KEYS.paused, String(paused));
-      localStorage.setItem(STORAGE_KEYS.slowmode, String(slow));
-      addAdminLog(`Configurou chat: pausado=${paused}, slowmode=${slow}s`);
+
+      await mutateRemoteState(draft => {
+        draft.paused = paused;
+        draft.slowmode = slow;
+        appendLogEntry(draft, `Configurou chat: pausado=${paused}, slowmode=${slow}s`);
+      }, 'Atualiza fluxo do chat');
+
       renderTopAndBanners();
       closeFunctionModal();
     }
 
     function downloadBackupJson() {
-      const msgs = readJson(STORAGE_KEYS.messages, []);
-      const blob = new Blob([JSON.stringify(msgs, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify(state.messages || [], null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = `mensagens-backup-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      addAdminLog('Baixou backup JSON do chat');
     }
 
     async function clearAllMessages() {
-      await saveMessagesToGithub([], 'Limpa todas as mensagens').catch(() => writeJson(STORAGE_KEYS.messages, []));
-      addAdminLog('Limpou todas as mensagens do chat');
+      await mutateRemoteState(draft => {
+        draft.messages = [];
+        appendLogEntry(draft, 'Limpou todas as mensagens do chat');
+      }, 'Limpa mensagens do chat');
+
       renderMessages();
       closeFunctionModal();
     }
@@ -1695,19 +1714,17 @@
       if (!text) return;
 
       const userId = getOrCreateUserId();
-      const blockedIds = readJson(STORAGE_KEYS.blockedIds, []);
-      if (blockedIds.includes(userId)) {
+      if ((state.blockedIds || []).includes(userId)) {
         alert('Seu ID está bloqueado de enviar mensagens.');
         return;
       }
 
-      const isPaused = localStorage.getItem(STORAGE_KEYS.paused) === 'true';
-      if (isPaused && !isAdmin) {
+      if (state.paused && !isAdmin) {
         alert('O chat está pausado pelo administrador.');
         return;
       }
 
-      const slowmodeSec = Number(localStorage.getItem(STORAGE_KEYS.slowmode) || '0');
+      const slowmodeSec = Number(state.slowmode || 0);
       if (slowmodeSec > 0 && !isAdmin) {
         const lastSent = Number(localStorage.getItem(STORAGE_KEYS.lastSent) || '0');
         const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
@@ -1717,42 +1734,29 @@
         }
       }
 
-      const blockedWords = readJson(STORAGE_KEYS.blockedWords, []);
       const lowerText = text.toLowerCase();
-      if (blockedWords.some(w => w && lowerText.includes(w))) {
+      if ((state.blockedWords || []).some(w => w && lowerText.includes(String(w).toLowerCase()))) {
         alert('Sua mensagem contém uma palavra bloqueada.');
         return;
       }
 
       const nick = localStorage.getItem(STORAGE_KEYS.nick) || 'Anônimo';
-      const userRec = await registerAndSyncUser(userId, nick, selectedTheme);
-
-      const newMsg = {
-        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        userId,
-        nick: userRec.nick,
-        theme: userRec.theme,
-        text,
-        time: formatShortTime(new Date())
-      };
-
       el.messageInput.value = '';
       localStorage.setItem(STORAGE_KEYS.lastSent, String(Date.now()));
 
-      try {
-        const latestMsgs = await syncMessagesFromGithub();
-        latestMsgs.push(newMsg);
-        await saveMessagesToGithub(latestMsgs, `Nova mensagem de ${userRec.nick}`);
-      } catch (err) {
-        console.warn('Falha ao salvar mensagem no GitHub, mantendo localmente:', err);
-        const localMsgs = readJson(STORAGE_KEYS.messages, []);
-        localMsgs.push(newMsg);
-        writeJson(STORAGE_KEYS.messages, localMsgs);
-      }
+      await mutateRemoteState(draft => {
+        const userRec = upsertUserInDraft(draft, userId, nick, selectedTheme);
+        draft.messages.push({
+          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          userId,
+          nick: userRec.nick,
+          theme: userRec.theme,
+          text,
+          time: formatShortTime(new Date())
+        });
+      }, `Nova mensagem de ${nick}`);
 
-      renderTopAndBanners();
-      renderIdsSidebar();
-      renderMessages();
+      renderAllFromCache();
       el.messages.scrollTop = el.messages.scrollHeight;
     });
 
@@ -1761,9 +1765,7 @@
         isAdmin = false;
         localStorage.setItem(STORAGE_KEYS.admin, 'false');
         applyAdminState();
-        renderTopAndBanners();
-        renderIdsSidebar();
-        renderMessages();
+        renderAllFromCache();
         return;
       }
       openPasswordModal();
