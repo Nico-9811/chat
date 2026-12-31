@@ -11,7 +11,7 @@
     {
       "id": "msg_1798692599812_tee7t",
       "userId": "user_3ec3ee0d",
-      "nick": "celular",
+      "nick": "NicoDeTestes",
       "theme": "cyan",
       "text": "oi",
       "createdAt": "2026-12-31T04:49:59.812Z"
@@ -24,14 +24,12 @@
       "lastSeen": "2026-12-31T04:47:38.454Z"
     },
     "user_3ec3ee0d": {
-      "nick": "celular",
+      "nick": "NicoDeTestes",
       "theme": "cyan",
       "lastSeen": "2026-12-31T04:49:59.812Z"
     }
   },
-  "bannedUsers": [
-    "user_3ec3ee0d"
-  ],
+  "bannedUsers": [],
   "forceNickResetUsers": [],
   "hiddenNicks": [],
   "blockedWords": [],
@@ -39,6 +37,11 @@
   "chatPaused": false,
   "slowmodeSeconds": 0,
   "actionLogs": [
+    {
+      "id": "log_1798692632825_ydec",
+      "text": "Atualizou usuário user_3ec3ee0d -> user_3ec3ee0d (NicoDeTestes)",
+      "at": "2026-12-31T04:50:32.825Z"
+    },
     {
       "id": "log_1798692588157_vsrf",
       "text": "Atualizou usuário user_3ec3ee0d -> user_3ec3ee0d (celular) [BANIDO]",
