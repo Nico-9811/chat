@@ -33,10 +33,15 @@
   "forceNickResetUsers": [],
   "hiddenNicks": [],
   "blockedWords": [],
-  "pinnedMessage": "",
+  "pinnedMessage": "Manda quando vc vai jogar ai e se vai estar sem ninguém em casa, amanhã a partir das 12:00 eu olho o chat a cada 1 hora",
   "chatPaused": false,
   "slowmodeSeconds": 0,
   "actionLogs": [
+    {
+      "id": "log_1798692671048_7in3",
+      "text": "Fixou mensagem: Manda quando vc vai jogar ai e se vai estar sem ninguém em casa, amanhã a partir das 12:00 eu olho o chat a cada 1 hora",
+      "at": "2026-12-31T04:51:11.048Z"
+    },
     {
       "id": "log_1798692632825_ydec",
       "text": "Atualizou usuário user_3ec3ee0d -> user_3ec3ee0d (NicoDeTestes)",
