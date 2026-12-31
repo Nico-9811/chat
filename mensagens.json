@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "nick": "Nico",
+    "texto": "teste de nick",
+    "hora": "30/12, 22:51",
+    "gradiente": "crimson"
+  }
+]
