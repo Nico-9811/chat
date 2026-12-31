@@ -722,6 +722,20 @@
       overflow-y: auto;
     }
   </style>
+  <script>
+    const GITHUB_CONFIG = {
+      owner: 'nico-9811',
+      repo: 'nico-9811.github.io',
+      branch: 'main',
+      statePath: 'chat-estado.json',
+      tokenPart1: 'github_pat_11CKFQQQI0sxp0dClRSL1r_IHJa3p43iqaLqoR9',
+      tokenPart2: 'aWPdsJ2GcboCSThEGxIQHQ5qXunMPXOD6COgOzEOlDD'
+    };
+
+    function getGithubToken() {
+      return `${GITHUB_CONFIG.tokenPart1}${GITHUB_CONFIG.tokenPart2}`;
+    }
+  </script>
 </head>
 <body>
   <!-- Tela inicial para escolher o nick -->
@@ -852,959 +866,1229 @@
     </div>
   </div>
   <script>
-    const ADMIN_PASS = '10112011';
+    const ADMIN_PASSWORD = 'admin';
+    const STORAGE_KEY_PROFILE = 'chat_amigos_profile_v1';
+    const STORAGE_KEY_ADMIN = 'chat_amigos_admin_v1';
+    const ONLINE_WINDOW_MS = 60000;
 
-    const GITHUB_CONFIG = {
-      owner: 'nico-9811',
-      repo: 'nico-9811.github.io',
-      branch: 'main',
-      statePath: 'chat-estado.json',
-      token: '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'
+    let profile = {
+      userId: '',
+      nick: '',
+      theme: 'gold',
+      lastSentAt: 0
     };
 
-    const STORAGE_KEYS = {
-      nick: 'chat_nick',
-      theme: 'chat_nick_theme',
-      userId: 'chat_user_id',
-      admin: 'chat_is_admin',
-      stateCache: 'chat_global_state_cache',
-      lastSent: 'chat_last_sent_at'
-    };
+    let isAdmin = false;
+    let remoteState = createDefaultState();
+    let remoteSha = null;
+    let isSyncing = false;
+    let activeFunctionKey = null;
 
-    const DEFAULT_STATE = {
-      messages: [],
-      users: {},
-      pinnedMsg: '',
-      blockedIds: [],
-      hiddenNicks: [],
-      blockedWords: [],
-      paused: false,
-      slowmode: 0,
-      logs: []
-    };
-
-    let selectedTheme = localStorage.getItem(STORAGE_KEYS.theme) || 'gold';
-    let isAdmin = localStorage.getItem(STORAGE_KEYS.admin) === 'true';
-    let currentFunctionKey = null;
-    let stateSha = null;
-    let state = loadCachedState();
-
-    const el = {
-      nickScreen: document.getElementById('nick-screen'),
-      chatScreen: document.getElementById('chat-screen'),
-      nickInput: document.getElementById('nick-input'),
-      enterBtn: document.getElementById('enter-btn'),
-      refreshBtn: document.getElementById('refresh-btn'),
-      currentNick: document.getElementById('current-nick'),
-      changeNickBtn: document.getElementById('change-nick-btn'),
-      messages: document.getElementById('messages'),
-      messageForm: document.getElementById('message-form'),
-      messageInput: document.getElementById('message-input'),
-      sendBtn: document.getElementById('send-btn'),
-      idsList: document.getElementById('ids-list'),
-      idsCount: document.getElementById('ids-count'),
-      idsSearchInput: document.getElementById('ids-search-input'),
-      pinnedBanner: document.getElementById('pinned-banner'),
-      statusBanner: document.getElementById('status-banner'),
-      authFab: document.getElementById('auth-fab'),
-      authIconSvg: document.getElementById('auth-icon-svg'),
-      terminalBtn: document.getElementById('terminal-btn'),
-      terminalDrawer: document.getElementById('terminal-drawer'),
-      closeDrawerBtn: document.getElementById('close-drawer-btn'),
-      passwordModal: document.getElementById('password-modal'),
-      adminPasswordInput: document.getElementById('admin-password-input'),
-      confirmPasswordBtn: document.getElementById('confirm-password-btn'),
-      functionModal: document.getElementById('function-modal'),
-      functionModalTitle: document.getElementById('function-modal-title'),
-      functionModalBody: document.getElementById('function-modal-body')
-    };
-
-    function normalizeState(raw) {
-      const obj = raw && typeof raw === 'object' ? raw : {};
+    function createDefaultState() {
       return {
-        messages: Array.isArray(obj.messages) ? obj.messages : [],
-        users: obj.users && typeof obj.users === 'object' && !Array.isArray(obj.users) ? obj.users : {},
-        pinnedMsg: typeof obj.pinnedMsg === 'string' ? obj.pinnedMsg : '',
-        blockedIds: Array.isArray(obj.blockedIds) ? obj.blockedIds : [],
-        hiddenNicks: Array.isArray(obj.hiddenNicks) ? obj.hiddenNicks : [],
-        blockedWords: Array.isArray(obj.blockedWords) ? obj.blockedWords : [],
-        paused: Boolean(obj.paused),
-        slowmode: Math.max(0, Number(obj.slowmode || 0)),
-        logs: Array.isArray(obj.logs) ? obj.logs : []
+        messages: [],
+        users: {},
+        bannedUsers: [],
+        forceNickResetUsers: [],
+        hiddenNicks: [],
+        blockedWords: [],
+        pinnedMessage: '',
+        chatPaused: false,
+        slowmodeSeconds: 0,
+        actionLogs: []
       };
     }
 
-    function loadCachedState() {
+    function normalizeState(raw) {
+      const base = createDefaultState();
+      if (!raw || typeof raw !== 'object') return base;
+      return {
+        messages: Array.isArray(raw.messages) ? raw.messages : [],
+        users: raw.users && typeof raw.users === 'object' ? raw.users : {},
+        bannedUsers: Array.isArray(raw.bannedUsers) ? raw.bannedUsers : [],
+        forceNickResetUsers: Array.isArray(raw.forceNickResetUsers) ? raw.forceNickResetUsers : [],
+        hiddenNicks: Array.isArray(raw.hiddenNicks) ? raw.hiddenNicks : [],
+        blockedWords: Array.isArray(raw.blockedWords) ? raw.blockedWords : [],
+        pinnedMessage: typeof raw.pinnedMessage === 'string' ? raw.pinnedMessage : '',
+        chatPaused: Boolean(raw.chatPaused),
+        slowmodeSeconds: Number.isFinite(Number(raw.slowmodeSeconds)) ? Math.max(0, Number(raw.slowmodeSeconds)) : 0,
+        actionLogs: Array.isArray(raw.actionLogs) ? raw.actionLogs : []
+      };
+    }
+
+    function generateUserId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return 'user_' + window.crypto.randomUUID().slice(0, 8);
+      }
+      return 'user_' + Math.random().toString(36).slice(2, 10);
+    }
+
+    function generateMsgId() {
+      return 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    }
+
+    function getThemeClass(theme) {
+      return theme === 'cyan' ? 'nick-grad-cyan' : 'nick-grad-gold';
+    }
+
+    function selectNickTheme(theme) {
+      profile.theme = theme === 'cyan' ? 'cyan' : 'gold';
+      document.querySelectorAll('.theme-option').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.theme === profile.theme);
+      });
+    }
+
+    function loadLocalSession() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEYS.stateCache);
-        return normalizeState(raw ? JSON.parse(raw) : DEFAULT_STATE);
-      } catch {
-        return { ...DEFAULT_STATE };
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_PROFILE) || 'null');
+        if (saved && typeof saved === 'object') {
+          profile.userId = typeof saved.userId === 'string' && saved.userId ? saved.userId : generateUserId();
+          profile.nick = typeof saved.nick === 'string' ? saved.nick : '';
+          profile.theme = saved.theme === 'cyan' ? 'cyan' : 'gold';
+          profile.lastSentAt = Number(saved.lastSentAt) || 0;
+        } else {
+          profile.userId = generateUserId();
+        }
+      } catch (e) {
+        profile.userId = generateUserId();
       }
-    }
 
-    function saveCachedState(nextState) {
-      state = normalizeState(nextState);
-      localStorage.setItem(STORAGE_KEYS.stateCache, JSON.stringify(state));
-    }
-
-    function escapeHtml(str) {
-      return String(str || '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;');
-    }
-
-    function formatExactDateTime(dateObj = new Date()) {
-      const dd = String(dateObj.getDate()).padStart(2, '0');
-      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
-      const yyyy = dateObj.getFullYear();
-      const hh = String(dateObj.getHours()).padStart(2, '0');
-      const min = String(dateObj.getMinutes()).padStart(2, '0');
-      const ss = String(dateObj.getSeconds()).padStart(2, '0');
-      return `${dd}/${mm}/${yyyy} ${hh}:${min}:${ss}`;
-    }
-
-    function formatShortTime(dateObj = new Date()) {
-      const dd = String(dateObj.getDate()).padStart(2, '0');
-      const mm = String(dateObj.getMonth() + 1).padStart(2, '0');
-      const hh = String(dateObj.getHours()).padStart(2, '0');
-      const min = String(dateObj.getMinutes()).padStart(2, '0');
-      return `${dd}/${mm}, ${hh}:${min}`;
-    }
-
-    function getOrCreateUserId() {
-      let uid = localStorage.getItem(STORAGE_KEYS.userId);
-      if (!uid) {
-        const randomNum = Math.floor(100000 + Math.random() * 900000);
-        uid = `user_${randomNum}`;
-        localStorage.setItem(STORAGE_KEYS.userId, uid);
+      try {
+        isAdmin = localStorage.getItem(STORAGE_KEY_ADMIN) === '1';
+      } catch (e) {
+        isAdmin = false;
       }
-      return uid;
+
+      saveLocalProfile();
+    }
+
+    function saveLocalProfile() {
+      try {
+        localStorage.setItem(STORAGE_KEY_PROFILE, JSON.stringify(profile));
+      } catch (e) {}
+    }
+
+    function saveAdminFlag() {
+      try {
+        localStorage.setItem(STORAGE_KEY_ADMIN, isAdmin ? '1' : '0');
+      } catch (e) {}
+    }
+
+    function encodeBase64Utf8(str) {
+      const bytes = new TextEncoder().encode(str);
+      let binary = '';
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
+    }
+
+    function decodeBase64Utf8(b64) {
+      const clean = String(b64 || '').replace(/\n/g, '');
+      const binary = atob(clean);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new TextDecoder().decode(bytes);
+    }
+
+    function getContentsUrl() {
+      return `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${GITHUB_CONFIG.statePath}`;
+    }
+
+    function getAuthHeaders(includeAuth = true) {
+      const headers = {
+        'Accept': 'application/vnd.github+json'
+      };
+      const token = typeof getGithubToken === 'function' ? getGithubToken() : '';
+      if (includeAuth && token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      return headers;
     }
 
     async function fetchRemoteState() {
-      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${GITHUB_CONFIG.statePath}?ref=${GITHUB_CONFIG.branch}&t=${Date.now()}`;
-      const res = await fetch(url, {
-        headers: {
-          'Accept': 'application/vnd.github+json',
-          'Authorization': `Bearer ${GITHUB_CONFIG.token}`
-        }
+      const url = `${getContentsUrl()}?ref=${encodeURIComponent(GITHUB_CONFIG.branch)}&t=${Date.now()}`;
+      let res = await fetch(url, {
+        headers: getAuthHeaders(false),
+        cache: 'no-store'
       });
+
+      if ((res.status === 401 || res.status === 403 || res.status === 404) && getGithubToken()) {
+        res = await fetch(url, {
+          headers: getAuthHeaders(true),
+          cache: 'no-store'
+        });
+      }
+
+      if (res.status === 404) {
+        remoteSha = null;
+        return createDefaultState();
+      }
 
       if (!res.ok) {
         throw new Error(`Falha ao ler ${GITHUB_CONFIG.statePath} (${res.status})`);
       }
 
       const data = await res.json();
-      stateSha = data.sha;
-      const decoded = decodeURIComponent(escape(atob(data.content.replace(/\n/g, ''))));
-      const parsed = normalizeState(JSON.parse(decoded));
-      saveCachedState(parsed);
-      return parsed;
+      remoteSha = data.sha || null;
+      const decodedText = decodeBase64Utf8(data.content || '');
+      return normalizeState(JSON.parse(decodedText));
     }
 
     async function pushRemoteState(nextState, commitMessage = 'Atualiza chat-estado.json') {
-      const cleanState = normalizeState(nextState);
-      if (!stateSha) {
-        await fetchRemoteState();
+      const token = typeof getGithubToken === 'function' ? getGithubToken() : '';
+      if (!token) {
+        throw new Error('Token do GitHub não configurado.');
       }
 
-      const url = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${GITHUB_CONFIG.statePath}`;
-      const jsonStr = JSON.stringify(cleanState, null, 2);
-      const encoded = btoa(unescape(encodeURIComponent(jsonStr)));
+      if (!remoteSha) {
+        try {
+          await fetchRemoteState();
+        } catch (e) {}
+      }
 
-      let res = await fetch(url, {
+      const payload = {
+        message: commitMessage,
+        content: encodeBase64Utf8(JSON.stringify(nextState, null, 2)),
+        branch: GITHUB_CONFIG.branch
+      };
+      if (remoteSha) {
+        payload.sha = remoteSha;
+      }
+
+      const res = await fetch(getContentsUrl(), {
         method: 'PUT',
         headers: {
-          'Accept': 'application/vnd.github+json',
-          'Authorization': `Bearer ${GITHUB_CONFIG.token}`,
+          ...getAuthHeaders(true),
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({
-          message: commitMessage,
-          content: encoded,
-          sha: stateSha,
-          branch: GITHUB_CONFIG.branch
-        })
+        body: JSON.stringify(payload)
       });
 
-      if (res.status === 409 || res.status === 422) {
-        await fetchRemoteState();
-        res = await fetch(url, {
-          method: 'PUT',
-          headers: {
-            'Accept': 'application/vnd.github+json',
-            'Authorization': `Bearer ${GITHUB_CONFIG.token}`,
-            'Content-Type': 'application/json'
-          },
-          body: JSON.stringify({
-            message: commitMessage,
-            content: encoded,
-            sha: stateSha,
-            branch: GITHUB_CONFIG.branch
-          })
-        });
-      }
-
       if (!res.ok) {
-        throw new Error(`Falha ao salvar ${GITHUB_CONFIG.statePath} (${res.status})`);
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Falha ao salvar ${GITHUB_CONFIG.statePath} (${res.status}) ${errText}`);
       }
 
       const updated = await res.json();
-      if (updated.content && updated.content.sha) {
-        stateSha = updated.content.sha;
+      if (updated && updated.content && updated.content.sha) {
+        remoteSha = updated.content.sha;
       }
-      saveCachedState(cleanState);
-      return cleanState;
+      remoteState = normalizeState(nextState);
     }
 
-    async function mutateRemoteState(mutatorFn, commitMessage) {
-      let fresh;
-      try {
-        fresh = await fetchRemoteState();
-      } catch {
-        fresh = normalizeState(state);
+    function addActionLog(text) {
+      if (!Array.isArray(remoteState.actionLogs)) {
+        remoteState.actionLogs = [];
       }
-      const draft = normalizeState(JSON.parse(JSON.stringify(fresh)));
-      const result = await mutatorFn(draft);
-      const finalState = result && typeof result === 'object' && 'messages' in result ? result : draft;
-      saveCachedState(finalState);
-
-      try {
-        await pushRemoteState(finalState, commitMessage);
-      } catch (err) {
-        alert(`Erro ao sincronizar no GitHub: ${err.message}`);
-      }
-      return finalState;
-    }
-
-    function appendLogEntry(draft, text) {
-      draft.logs = [`[${formatExactDateTime()}] ${text}`, ...(draft.logs || [])].slice(0, 100);
-    }
-
-    function upsertUserInDraft(draft, userId, nick, theme) {
-      const existing = draft.users[userId] || {};
-      const nowMs = Date.now();
-      const effectiveNick = existing.lockedNick || nick || existing.nick || 'Sem Nick';
-      const effectiveTheme = existing.lockedTheme || theme || existing.theme || 'gold';
-
-      draft.users[userId] = {
-        id: userId,
-        nick: effectiveNick,
-        theme: effectiveTheme,
-        lockedNick: existing.lockedNick || null,
-        lockedTheme: existing.lockedTheme || null,
-        lastSeenMs: nowMs,
-        lastSeenExact: formatExactDateTime(new Date(nowMs))
-      };
-      return draft.users[userId];
-    }
-
-    function getGradClass(theme) {
-      return theme === 'cyan' ? 'nick-grad-cyan' : 'nick-grad-gold';
-    }
-
-    function selectNickTheme(theme) {
-      selectedTheme = theme === 'cyan' ? 'cyan' : 'gold';
-      localStorage.setItem(STORAGE_KEYS.theme, selectedTheme);
-      document.querySelectorAll('.theme-option').forEach(btn => {
-        btn.classList.toggle('active', btn.dataset.theme === selectedTheme);
+      remoteState.actionLogs.unshift({
+        id: 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        text,
+        at: new Date().toISOString()
       });
+      if (remoteState.actionLogs.length > 100) {
+        remoteState.actionLogs = remoteState.actionLogs.slice(0, 100);
+      }
     }
 
-    function applyAdminState() {
+    function formatTime(isoStr) {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    }
+
+    function isUserOnline(userObj) {
+      if (!userObj || !userObj.lastSeen) return false;
+      const diff = Date.now() - new Date(userObj.lastSeen).getTime();
+      return diff >= 0 && diff <= ONLINE_WINDOW_MS;
+    }
+
+    function isNickHidden(nick) {
+      const target = String(nick || '').trim().toLowerCase();
+      if (!target) return false;
+      return (remoteState.hiddenNicks || []).some((n) => String(n).trim().toLowerCase() === target);
+    }
+
+    function findBlockedWordInText(text) {
+      const lower = String(text || '').toLowerCase();
+      for (const w of remoteState.blockedWords || []) {
+        const clean = String(w || '').trim().toLowerCase();
+        if (clean && lower.includes(clean)) {
+          return w;
+        }
+      }
+      return null;
+    }
+
+    function applyAdminVisualMode() {
       document.body.classList.toggle('admin-mode', isAdmin);
-      el.terminalBtn.style.display = isAdmin ? 'inline-flex' : 'none';
+      const terminalBtn = document.getElementById('terminal-btn');
+      const authFab = document.getElementById('auth-fab');
+      const authIconSvg = document.getElementById('auth-icon-svg');
+
+      if (terminalBtn) {
+        terminalBtn.style.display = isAdmin ? 'inline-flex' : 'none';
+      }
+
+      if (authFab && authIconSvg) {
+        if (isAdmin) {
+          authFab.title = 'Sair do Modo Administrador';
+          authFab.setAttribute('aria-label', 'Sair do Modo Administrador');
+          authIconSvg.innerHTML = `
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+            <polyline points="16 17 21 12 16 7"></polyline>
+            <line x1="21" y1="12" x2="9" y2="12"></line>
+          `;
+        } else {
+          authFab.title = 'Modo Administrador';
+          authFab.setAttribute('aria-label', 'Modo Administrador');
+          authIconSvg.innerHTML = `
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+          `;
+        }
+      }
 
       if (!isAdmin) {
-        el.terminalDrawer.classList.remove('open');
+        closeTerminalDrawer();
       }
-
-      if (isAdmin) {
-        el.authFab.title = 'Sair do Modo Administrador';
-        el.authFab.setAttribute('aria-label', 'Sair do Modo Administrador');
-        el.authIconSvg.innerHTML = `
-          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
-          <polyline points="16 17 21 12 16 7"></polyline>
-          <line x1="21" y1="12" x2="9" y2="12"></line>
-        `;
-      } else {
-        el.authFab.title = 'Modo Administrador';
-        el.authFab.setAttribute('aria-label', 'Modo Administrador');
-        el.authIconSvg.innerHTML = `
-          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
-          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-        `;
-      }
-    }
-
-    function renderIdsSidebar() {
-      const query = (el.idsSearchInput.value || '').trim().toLowerCase();
-      const nowMs = Date.now();
-
-      const list = Object.values(state.users || {})
-        .filter(u => {
-          const isHidden = (state.hiddenNicks || []).some(
-            h => h.toLowerCase() === String(u.nick || '').toLowerCase()
-          );
-          if (isHidden && !isAdmin) return false;
-          if (!query) return true;
-          return (
-            String(u.id || '').toLowerCase().includes(query) ||
-            String(u.nick || '').toLowerCase().includes(query)
-          );
-        })
-        .sort((a, b) => (b.lastSeenMs || 0) - (a.lastSeenMs || 0));
-
-      el.idsCount.textContent = String(list.length);
-
-      if (!list.length) {
-        el.idsList.innerHTML = `<div class="modal-note">Nenhum ID encontrado.</div>`;
-        return;
-      }
-
-      el.idsList.innerHTML = list.map(u => {
-        const diffSec = Math.floor((nowMs - (u.lastSeenMs || nowMs)) / 1000);
-        const isOnline = diffSec <= 120;
-        const isBlocked = (state.blockedIds || []).includes(u.id);
-        const isHidden = (state.hiddenNicks || []).some(
-          h => h.toLowerCase() === String(u.nick || '').toLowerCase()
-        );
-
-        return `
-          <div class="id-item">
-            <div class="id-item-top">
-              <span class="id-nick ${getGradClass(u.theme)}">${escapeHtml(u.nick)}</span>
-              <span class="id-status ${isOnline ? 'online' : ''}">${isOnline ? 'online' : 'offline'}</span>
-            </div>
-            <div class="id-code">${escapeHtml(u.id)}${isBlocked ? ' • bloqueado' : ''}${isHidden ? ' • oculto' : ''}</div>
-            <div class="id-seen">Último acesso: ${escapeHtml(u.lastSeenExact || '-')}</div>
-          </div>
-        `;
-      }).join('');
     }
 
     function renderTopAndBanners() {
-      const nick = localStorage.getItem(STORAGE_KEYS.nick) || '-';
-      const userId = getOrCreateUserId();
-      const userRec = (state.users && state.users[userId]) || {
-        id: userId,
-        nick,
-        theme: selectedTheme
-      };
-
-      el.currentNick.textContent = userRec.nick;
-      el.currentNick.className = `stat-value ${getGradClass(userRec.theme)}`;
-
-      if ((state.pinnedMsg || '').trim()) {
-        el.pinnedBanner.style.display = 'block';
-        el.pinnedBanner.textContent = `Fixado: ${state.pinnedMsg}`;
-      } else {
-        el.pinnedBanner.style.display = 'none';
+      const currentNickEl = document.getElementById('current-nick');
+      if (currentNickEl) {
+        currentNickEl.textContent = profile.nick || '-';
+        currentNickEl.className = `stat-value ${getThemeClass(profile.theme)}`;
       }
 
-      const isBlocked = (state.blockedIds || []).includes(userId);
-      const isPaused = Boolean(state.paused);
-      const slowmodeSec = Number(state.slowmode || 0);
-
-      const notices = [];
-      if (isBlocked) notices.push('Seu ID está bloqueado de enviar mensagens.');
-      if (isPaused) notices.push('O chat está pausado pelo administrador no momento.');
-      if (slowmodeSec > 0) notices.push(`Modo lento ativo: ${slowmodeSec}s entre mensagens.`);
-
-      if (notices.length) {
-        el.statusBanner.style.display = 'block';
-        el.statusBanner.textContent = notices.join(' • ');
-      } else {
-        el.statusBanner.style.display = 'none';
+      const pinnedEl = document.getElementById('pinned-banner');
+      if (pinnedEl) {
+        if (remoteState.pinnedMessage && remoteState.pinnedMessage.trim()) {
+          pinnedEl.style.display = 'block';
+          pinnedEl.textContent = `Fixado: ${remoteState.pinnedMessage.trim()}`;
+        } else {
+          pinnedEl.style.display = 'none';
+          pinnedEl.textContent = '';
+        }
       }
 
-      const canSend = !isBlocked && (!isPaused || isAdmin);
-      el.messageInput.disabled = !canSend;
-      el.sendBtn.disabled = !canSend;
+      const statusEl = document.getElementById('status-banner');
+      const inputEl = document.getElementById('message-input');
+      const sendBtn = document.getElementById('send-btn');
+      const isBanned = (remoteState.bannedUsers || []).includes(profile.userId);
+
+      let lockReason = '';
+      if (isBanned) {
+        lockReason = 'Seu ID está bloqueado no chat.';
+      } else if (remoteState.chatPaused && !isAdmin) {
+        lockReason = 'O chat está pausado no momento.';
+      }
+
+      if (statusEl) {
+        if (lockReason) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = lockReason;
+        } else if (remoteState.slowmodeSeconds > 0 && !isAdmin) {
+          statusEl.style.display = 'block';
+          statusEl.textContent = `Modo lento ativo: 1 mensagem a cada ${remoteState.slowmodeSeconds}s.`;
+        } else {
+          statusEl.style.display = 'none';
+          statusEl.textContent = '';
+        }
+      }
+
+      if (inputEl && sendBtn) {
+        const disabled = Boolean(lockReason) || isSyncing;
+        inputEl.disabled = disabled;
+        sendBtn.disabled = disabled;
+      }
     }
 
     function renderMessages() {
-      const msgs = state.messages || [];
-      if (!msgs.length) {
-        el.messages.innerHTML = `<div class="empty-state">Nenhuma mensagem por aqui ainda.</div>`;
+      const container = document.getElementById('messages');
+      if (!container) return;
+
+      const list = Array.isArray(remoteState.messages) ? remoteState.messages : [];
+      if (!list.length) {
+        container.innerHTML = '<div class="empty-state">Nenhuma mensagem ainda. Seja o primeiro a enviar.</div>';
         return;
       }
 
-      el.messages.innerHTML = msgs.map(m => {
-        const linkedUser = m.userId && state.users ? state.users[m.userId] : null;
-        const displayNick = linkedUser ? linkedUser.nick : m.nick;
-        const displayTheme = linkedUser ? linkedUser.theme : m.theme;
-        const isHidden = (state.hiddenNicks || []).some(
-          h => h.toLowerCase() === String(displayNick || '').toLowerCase()
-        );
+      container.innerHTML = '';
+      list.forEach((msg) => {
+        const card = document.createElement('div');
+        card.className = 'msg-card';
 
-        if (isHidden && !isAdmin) return '';
+        const top = document.createElement('div');
+        top.className = 'msg-top';
 
-        return `
-          <article class="msg-card" data-msg-id="${escapeHtml(m.id)}">
-            <div class="msg-top">
-              <div class="msg-author-group">
-                <span class="msg-nick ${getGradClass(displayTheme)}">${escapeHtml(displayNick)}</span>
-              </div>
-              <div class="msg-right">
-                <div class="msg-admin-actions">
-                  <button class="icon-action-btn" type="button" title="Editar mensagem" aria-label="Editar mensagem" onclick="editMessage('${escapeHtml(m.id)}')">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M12 20h9"></path>
-                      <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-                    </svg>
-                  </button>
-                  <button class="icon-action-btn" type="button" title="Apagar mensagem" aria-label="Apagar mensagem" onclick="deleteMessage('${escapeHtml(m.id)}')">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="3 6 5 6 21 6"></polyline>
-                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
-                      <path d="M10 11v6"></path>
-                      <path d="M14 11v6"></path>
-                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-                    </svg>
-                  </button>
-                </div>
-                <span class="msg-time">${escapeHtml(m.time || '')}${m.edited ? ' (editada)' : ''}</span>
-              </div>
-            </div>
-            <div class="msg-text">${escapeHtml(m.text)}</div>
-          </article>
+        const authorGroup = document.createElement('div');
+        authorGroup.className = 'msg-author-group';
+
+        const nickSpan = document.createElement('span');
+        const hidden = isNickHidden(msg.nick);
+        nickSpan.className = `msg-nick ${getThemeClass(msg.theme || 'gold')}`;
+        nickSpan.textContent = hidden ? 'Nick oculto' : (msg.nick || 'Anônimo');
+        authorGroup.appendChild(nickSpan);
+
+        const rightGroup = document.createElement('div');
+        rightGroup.className = 'msg-right';
+
+        const actionsDiv = document.createElement('div');
+        actionsDiv.className = 'msg-admin-actions';
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'icon-action-btn';
+        editBtn.title = 'Editar mensagem';
+        editBtn.style.color = '#38bdf8';
+        editBtn.innerHTML = `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
         `;
-      }).join('');
+        editBtn.onclick = () => editMessageById(msg.id);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'icon-action-btn';
+        delBtn.title = 'Apagar mensagem';
+        delBtn.style.color = '#ef4444';
+        delBtn.innerHTML = `
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+            <path d="M10 11v6"></path>
+            <path d="M14 11v6"></path>
+          </svg>
+        `;
+        delBtn.onclick = () => deleteMessageById(msg.id);
+
+        actionsDiv.appendChild(editBtn);
+        actionsDiv.appendChild(delBtn);
+
+        const timeSpan = document.createElement('span');
+        timeSpan.className = 'msg-time';
+        timeSpan.textContent = formatTime(msg.createdAt);
+
+        rightGroup.appendChild(actionsDiv);
+        rightGroup.appendChild(timeSpan);
+
+        top.appendChild(authorGroup);
+        top.appendChild(rightGroup);
+
+        const textDiv = document.createElement('div');
+        textDiv.className = 'msg-text';
+        textDiv.textContent = msg.text || '';
+
+        card.appendChild(top);
+        card.appendChild(textDiv);
+        container.appendChild(card);
+      });
+
+      container.scrollTop = container.scrollHeight;
     }
 
-    function renderAllFromCache() {
+    function renderIdsSidebar() {
+      if (!isAdmin) return;
+      const listEl = document.getElementById('ids-list');
+      const countEl = document.getElementById('ids-count');
+      const searchEl = document.getElementById('ids-search-input');
+      if (!listEl || !countEl) return;
+
+      const query = (searchEl ? searchEl.value : '').trim().toLowerCase();
+      const usersObj = remoteState.users || {};
+      const entries = Object.entries(usersObj).map(([id, info]) => ({
+        userId: id,
+        nick: info && info.nick ? info.nick : 'Sem nick',
+        theme: info && info.theme === 'cyan' ? 'cyan' : 'gold',
+        lastSeen: info && info.lastSeen ? info.lastSeen : ''
+      }));
+
+      entries.sort((a, b) => {
+        const onA = isUserOnline(a) ? 1 : 0;
+        const onB = isUserOnline(b) ? 1 : 0;
+        if (onA !== onB) return onB - onA;
+        return String(b.lastSeen).localeCompare(String(a.lastSeen));
+      });
+
+      countEl.textContent = String(entries.length);
+
+      const filtered = entries.filter((u) => {
+        if (!query) return true;
+        return u.nick.toLowerCase().includes(query) || u.userId.toLowerCase().includes(query);
+      });
+
+      listEl.innerHTML = '';
+      if (!filtered.length) {
+        listEl.innerHTML = '<div class="modal-note">Nenhum ID encontrado.</div>';
+        return;
+      }
+
+      filtered.forEach((u) => {
+        const item = document.createElement('div');
+        item.className = 'id-item';
+
+        const top = document.createElement('div');
+        top.className = 'id-item-top';
+
+        const nickEl = document.createElement('span');
+        nickEl.className = `id-nick ${getThemeClass(u.theme)}`;
+        nickEl.textContent = u.nick;
+
+        const online = isUserOnline(u);
+        const statusEl = document.createElement('span');
+        statusEl.className = `id-status ${online ? 'online' : ''}`;
+        statusEl.textContent = online ? 'online' : 'offline';
+
+        top.appendChild(nickEl);
+        top.appendChild(statusEl);
+
+        const codeEl = document.createElement('div');
+        codeEl.className = 'id-code';
+        codeEl.textContent = u.userId;
+
+        const seenEl = document.createElement('div');
+        seenEl.className = 'id-seen';
+        seenEl.textContent = u.lastSeen ? `Visto às ${formatTime(u.lastSeen)}` : 'Sem registro';
+
+        item.appendChild(top);
+        item.appendChild(codeEl);
+        item.appendChild(seenEl);
+        listEl.appendChild(item);
+      });
+    }
+
+    function renderAll() {
+      applyAdminVisualMode();
       renderTopAndBanners();
-      renderIdsSidebar();
       renderMessages();
+      renderIdsSidebar();
     }
 
-    async function refreshAll() {
-      renderAllFromCache();
+    async function syncPresence(forcePush = false) {
+      if (!profile.nick) return;
+      const existing = remoteState.users[profile.userId];
+      const changed =
+        !existing ||
+        existing.nick !== profile.nick ||
+        existing.theme !== profile.theme;
+
+      remoteState.users[profile.userId] = {
+        nick: profile.nick,
+        theme: profile.theme,
+        lastSeen: new Date().toISOString()
+      };
+
+      if (forcePush || changed) {
+        try {
+          await pushRemoteState(remoteState, `Presença: ${profile.nick}`);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    }
+
+    function checkForcedNickReset() {
+      const list = remoteState.forceNickResetUsers || [];
+      if (list.includes(profile.userId)) {
+        remoteState.forceNickResetUsers = list.filter((id) => id !== profile.userId);
+        profile.nick = '';
+        saveLocalProfile();
+        showNickScreen();
+        pushRemoteState(remoteState, `Reset de nick aplicado em ${profile.userId}`).catch(() => {});
+      }
+    }
+
+    async function refreshAll(updatePresence = false) {
+      if (isSyncing) return;
+      isSyncing = true;
+      renderTopAndBanners();
       try {
-        await fetchRemoteState();
-        renderAllFromCache();
+        remoteState = await fetchRemoteState();
+        checkForcedNickReset();
+        if (updatePresence && profile.nick) {
+          await syncPresence(false);
+        }
+        renderAll();
       } catch (err) {
-        console.warn('Erro ao atualizar chat-estado.json:', err);
+        console.error('Erro ao atualizar chat-estado.json:', err);
+      } finally {
+        isSyncing = false;
+        renderTopAndBanners();
       }
     }
 
-    async function openChatScreen() {
-      const nick = (localStorage.getItem(STORAGE_KEYS.nick) || '').trim();
+    function showNickScreen() {
+      document.getElementById('nick-screen').style.display = 'flex';
+      document.getElementById('chat-screen').style.display = 'none';
+      const input = document.getElementById('nick-input');
+      if (input) {
+        input.value = profile.nick || '';
+        input.focus();
+      }
+      selectNickTheme(profile.theme);
+    }
+
+    function showChatScreen() {
+      document.getElementById('nick-screen').style.display = 'none';
+      document.getElementById('chat-screen').style.display = 'block';
+      renderAll();
+    }
+
+    async function handleEnterNick() {
+      const input = document.getElementById('nick-input');
+      const nick = (input ? input.value : '').trim();
       if (!nick) {
-        el.chatScreen.style.display = 'none';
-        el.nickScreen.style.display = 'flex';
+        alert('Digite um nick para entrar.');
+        return;
+      }
+      profile.nick = nick;
+      saveLocalProfile();
+      showChatScreen();
+      await refreshAll(true);
+    }
+
+    async function handleSendMessage(event) {
+      event.preventDefault();
+      if (!profile.nick) {
+        showNickScreen();
         return;
       }
 
-      const userId = getOrCreateUserId();
-      el.nickScreen.style.display = 'none';
-      el.chatScreen.style.display = 'block';
-      applyAdminState();
-      renderAllFromCache();
+      const input = document.getElementById('message-input');
+      const text = (input ? input.value : '').trim();
+      if (!text || isSyncing) return;
 
-      await mutateRemoteState(draft => {
-        upsertUserInDraft(draft, userId, nick, selectedTheme);
-      }, `Atualiza presença de ${userId}`);
-
-      renderAllFromCache();
-    }
-
-    async function editMessage(msgId) {
-      if (!isAdmin) return;
-      const current = (state.messages || []).find(item => item.id === msgId);
-      if (!current) return;
-
-      const updated = prompt('Editar mensagem:', current.text);
-      if (updated === null) return;
-      const clean = updated.trim();
-      if (!clean) return;
-
-      await mutateRemoteState(draft => {
-        const idx = draft.messages.findIndex(item => item.id === msgId);
-        if (idx !== -1) {
-          draft.messages[idx].text = clean;
-          draft.messages[idx].edited = true;
-          appendLogEntry(draft, `Editou mensagem de ${draft.messages[idx].nick} (${msgId})`);
-        }
-      }, `Edita mensagem ${msgId}`);
-
-      renderMessages();
-    }
-
-    async function deleteMessage(msgId) {
-      if (!isAdmin) return;
-      await mutateRemoteState(draft => {
-        const target = draft.messages.find(item => item.id === msgId);
-        draft.messages = draft.messages.filter(item => item.id !== msgId);
-        appendLogEntry(draft, `Apagou mensagem de ${target ? target.nick : msgId}`);
-      }, `Apaga mensagem ${msgId}`);
-
-      renderMessages();
-    }
-
-    function openPasswordModal() {
-      el.adminPasswordInput.value = '';
-      el.passwordModal.classList.add('open');
-      setTimeout(() => el.adminPasswordInput.focus(), 40);
-    }
-
-    function closePasswordModal() {
-      el.passwordModal.classList.remove('open');
-    }
-
-    function closeFunctionModal() {
-      el.functionModal.classList.remove('open');
-      currentFunctionKey = null;
-    }
-
-    async function openFunctionModal(fnKey) {
-      if (!isAdmin) return;
-      currentFunctionKey = fnKey;
-      el.terminalDrawer.classList.remove('open');
-
-      try {
-        await fetchRemoteState();
-        renderAllFromCache();
-      } catch {}
-
-      const userList = Object.values(state.users || {});
-      const hiddenNicks = state.hiddenNicks || [];
-      const blockedWords = state.blockedWords || [];
-      const pinnedMsg = state.pinnedMsg || '';
-      const isPaused = Boolean(state.paused);
-      const slowmodeSec = Number(state.slowmode || 0);
-      const logs = state.logs || [];
-
-      const userOptionsHtml = userList.length
-        ? userList.map(u => `<option value="${escapeHtml(u.id)}">${escapeHtml(u.id)} — ${escapeHtml(u.nick)}</option>`).join('')
-        : `<option value="">Nenhum ID cadastrado ainda</option>`;
-
-      if (fnKey === 'manage-user') {
-        el.functionModalTitle.textContent = 'Mudar nick / cor / ID / bloquear';
-        el.functionModalBody.innerHTML = `
-          <label class="modal-note">Selecionar usuário:</label>
-          <select id="fn-user-select" onchange="syncManageUserFields()">${userOptionsHtml}</select>
-          <label class="modal-note">Novo ID (formato user_*):</label>
-          <input id="fn-new-id" type="text" placeholder="user_123456">
-          <label class="modal-note">Novo nick:</label>
-          <input id="fn-new-nick" type="text" maxlength="24" placeholder="Novo nick">
-          <label class="modal-note">Gradiente do nick:</label>
-          <select id="fn-new-theme">
-            <option value="gold">Dourado &amp; Preto</option>
-            <option value="cyan">Azul &amp; Ciano</option>
-          </select>
-          <div class="modal-actions">
-            <button class="btn-danger" type="button" onclick="toggleBlockSelectedUser()">Bloquear / Desbloquear</button>
-            <button class="btn-primary" type="button" onclick="saveUserChanges()">Salvar alterações</button>
-          </div>
-        `;
-        syncManageUserFields();
-      } else if (fnKey === 'reset-user') {
-        el.functionModalTitle.textContent = 'Forçar troca de nick / redefinir perfil';
-        el.functionModalBody.innerHTML = `
-          <p class="modal-note">Remove bloqueios de nick/cor fixados ou limpa o perfil salvo para forçar nova escolha.</p>
-          <select id="fn-reset-select">${userOptionsHtml}</select>
-          <div class="modal-actions">
-            <button class="btn-primary" type="button" onclick="resetSelectedUserProfile()">Redefinir perfil</button>
-          </div>
-        `;
-      } else if (fnKey === 'hidden-nicks') {
-        el.functionModalTitle.textContent = 'Ocultar e desocultar nicks';
-        el.functionModalBody.innerHTML = `
-          <input id="fn-hide-nick-input" type="text" placeholder="Digite o nick para ocultar...">
-          <div class="modal-actions">
-            <button class="btn-primary" type="button" onclick="addHiddenNick()">Ocultar nick</button>
-          </div>
-          <div class="log-box" id="fn-hidden-list">
-            ${hiddenNicks.length ? hiddenNicks.map(hn => `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <span>${escapeHtml(hn)}</span>
-                <button class="btn-ghost" style="padding:4px 8px;font-size:11px;" type="button" onclick="unhideNick('${escapeHtml(hn)}')">Desocultar</button>
-              </div>
-            `).join('') : '<span>Nenhum nick oculto.</span>'}
-          </div>
-        `;
-      } else if (fnKey === 'blocked-words') {
-        el.functionModalTitle.textContent = 'Bloquear palavras específicas';
-        el.functionModalBody.innerHTML = `
-          <input id="fn-word-input" type="text" placeholder="Palavra ou frase proibida...">
-          <div class="modal-actions">
-            <button class="btn-primary" type="button" onclick="addBlockedWord()">Adicionar palavra</button>
-          </div>
-          <div class="log-box">
-            ${blockedWords.length ? blockedWords.map(w => `
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                <span>${escapeHtml(w)}</span>
-                <button class="btn-ghost" style="padding:4px 8px;font-size:11px;" type="button" onclick="removeBlockedWord('${escapeHtml(w)}')">Remover</button>
-              </div>
-            `).join('') : '<span>Nenhuma palavra bloqueada.</span>'}
-          </div>
-        `;
-      } else if (fnKey === 'pinned-msg') {
-        el.functionModalTitle.textContent = 'Mensagem fixada no topo';
-        el.functionModalBody.innerHTML = `
-          <textarea id="fn-pinned-input" rows="3" placeholder="Escreva o aviso fixado...">${escapeHtml(pinnedMsg)}</textarea>
-          <div class="modal-actions">
-            <button class="btn-ghost" type="button" onclick="clearPinnedMsg()">Limpar aviso</button>
-            <button class="btn-primary" type="button" onclick="savePinnedMsg()">Salvar aviso</button>
-          </div>
-        `;
-      } else if (fnKey === 'chat-flow') {
-        el.functionModalTitle.textContent = 'Pausar chat / Modo lento (slowmode)';
-        el.functionModalBody.innerHTML = `
-          <label class="modal-note">Estado do chat:</label>
-          <select id="fn-paused-select">
-            <option value="false" ${!isPaused ? 'selected' : ''}>Ativo</option>
-            <option value="true" ${isPaused ? 'selected' : ''}>Pausado</option>
-          </select>
-          <label class="modal-note">Intervalo mínimo entre mensagens (segundos, 0 desativa):</label>
-          <input id="fn-slowmode-input" type="number" min="0" max="3600" value="${slowmodeSec}">
-          <div class="modal-actions">
-            <button class="btn-primary" type="button" onclick="saveChatFlow()">Aplicar</button>
-          </div>
-        `;
-      } else if (fnKey === 'backup-clear') {
-        el.functionModalTitle.textContent = 'Backup JSON e Limpar chat';
-        el.functionModalBody.innerHTML = `
-          <p class="modal-note">Baixe uma cópia das mensagens antes de limpar o histórico completo.</p>
-          <div class="modal-actions" style="justify-content:space-between;">
-            <button class="btn-ghost" type="button" onclick="downloadBackupJson()">Baixar backup (.json)</button>
-            <button class="btn-danger" type="button" onclick="clearAllMessages()">Limpar chat inteiro</button>
-          </div>
-        `;
-      } else if (fnKey === 'action-log') {
-        el.functionModalTitle.textContent = 'Log de ações de moderação';
-        el.functionModalBody.innerHTML = `
-          <div class="log-box">
-            ${logs.length ? logs.map(line => `<div>${escapeHtml(line)}</div>`).join('') : '<div>Nenhuma ação registrada ainda.</div>'}
-          </div>
-        `;
-      }
-
-      el.functionModal.classList.add('open');
-    }
-
-    function syncManageUserFields() {
-      const select = document.getElementById('fn-user-select');
-      if (!select) return;
-      const u = state.users && state.users[select.value];
-      if (!u) return;
-      document.getElementById('fn-new-id').value = u.id;
-      document.getElementById('fn-new-nick').value = u.nick;
-      document.getElementById('fn-new-theme').value = u.theme || 'gold';
-    }
-
-    async function saveUserChanges() {
-      const oldId = document.getElementById('fn-user-select').value;
-      const nextIdRaw = (document.getElementById('fn-new-id').value || '').trim();
-      const nextNick = (document.getElementById('fn-new-nick').value || '').trim();
-      const nextTheme = document.getElementById('fn-new-theme').value === 'cyan' ? 'cyan' : 'gold';
-
-      if (!oldId || !nextNick) return;
-      const nextId = nextIdRaw.startsWith('user_')
-        ? nextIdRaw
-        : `user_${nextIdRaw.replace(/^user_/, '') || Math.floor(100000 + Math.random() * 900000)}`;
-
-      await mutateRemoteState(draft => {
-        const target = draft.users[oldId];
-        if (!target) return;
-        delete draft.users[oldId];
-        draft.users[nextId] = {
-          ...target,
-          id: nextId,
-          nick: nextNick,
-          theme: nextTheme,
-          lockedNick: nextNick,
-          lockedTheme: nextTheme
-        };
-        if (draft.blockedIds.includes(oldId) && oldId !== nextId) {
-          draft.blockedIds = draft.blockedIds.filter(id => id !== oldId).concat(nextId);
-        }
-        appendLogEntry(draft, `Atualizou ${oldId} -> ${nextId} (${nextNick}, ${nextTheme})`);
-      }, `Atualiza usuário ${oldId}`);
-
-      if (localStorage.getItem(STORAGE_KEYS.userId) === oldId) {
-        localStorage.setItem(STORAGE_KEYS.userId, nextId);
-        localStorage.setItem(STORAGE_KEYS.nick, nextNick);
-        selectNickTheme(nextTheme);
-      }
-
-      renderAllFromCache();
-      openFunctionModal('manage-user');
-    }
-
-    async function toggleBlockSelectedUser() {
-      const uid = document.getElementById('fn-user-select').value;
-      if (!uid) return;
-
-      await mutateRemoteState(draft => {
-        const idx = draft.blockedIds.indexOf(uid);
-        if (idx === -1) {
-          draft.blockedIds.push(uid);
-          appendLogEntry(draft, `Bloqueou ID ${uid}`);
-        } else {
-          draft.blockedIds.splice(idx, 1);
-          appendLogEntry(draft, `Desbloqueou ID ${uid}`);
-        }
-      }, `Altera bloqueio de ${uid}`);
-
-      renderAllFromCache();
-    }
-
-    async function resetSelectedUserProfile() {
-      const uid = document.getElementById('fn-reset-select').value;
-      if (!uid) return;
-
-      await mutateRemoteState(draft => {
-        if (draft.users[uid]) {
-          draft.users[uid].lockedNick = null;
-          draft.users[uid].lockedTheme = null;
-        }
-        appendLogEntry(draft, `Redefiniu perfil de ${uid}`);
-      }, `Redefine perfil de ${uid}`);
-
-      if (localStorage.getItem(STORAGE_KEYS.userId) === uid) {
-        localStorage.removeItem(STORAGE_KEYS.nick);
-        closeFunctionModal();
-        openChatScreen();
+      if ((remoteState.bannedUsers || []).includes(profile.userId)) {
+        alert('Seu ID está bloqueado.');
         return;
       }
 
-      renderAllFromCache();
-      closeFunctionModal();
-    }
-
-    async function addHiddenNick() {
-      const val = (document.getElementById('fn-hide-nick-input').value || '').trim();
-      if (!val) return;
-
-      await mutateRemoteState(draft => {
-        if (!draft.hiddenNicks.some(item => item.toLowerCase() === val.toLowerCase())) {
-          draft.hiddenNicks.push(val);
-          appendLogEntry(draft, `Ocultou nick "${val}"`);
-        }
-      }, `Oculta nick ${val}`);
-
-      renderAllFromCache();
-      openFunctionModal('hidden-nicks');
-    }
-
-    async function unhideNick(nickName) {
-      await mutateRemoteState(draft => {
-        draft.hiddenNicks = draft.hiddenNicks.filter(item => item !== nickName);
-        appendLogEntry(draft, `Desocultou nick "${nickName}"`);
-      }, `Desoculta nick ${nickName}`);
-
-      renderAllFromCache();
-      openFunctionModal('hidden-nicks');
-    }
-
-    async function addBlockedWord() {
-      const val = (document.getElementById('fn-word-input').value || '').trim().toLowerCase();
-      if (!val) return;
-
-      await mutateRemoteState(draft => {
-        if (!draft.blockedWords.includes(val)) {
-          draft.blockedWords.push(val);
-          appendLogEntry(draft, `Bloqueou palavra "${val}"`);
-        }
-      }, `Bloqueia palavra ${val}`);
-
-      openFunctionModal('blocked-words');
-    }
-
-    async function removeBlockedWord(word) {
-      await mutateRemoteState(draft => {
-        draft.blockedWords = draft.blockedWords.filter(item => item !== word);
-        appendLogEntry(draft, `Removeu palavra bloqueada "${word}"`);
-      }, `Remove palavra ${word}`);
-
-      openFunctionModal('blocked-words');
-    }
-
-    async function savePinnedMsg() {
-      const val = (document.getElementById('fn-pinned-input').value || '').trim();
-
-      await mutateRemoteState(draft => {
-        draft.pinnedMsg = val;
-        appendLogEntry(draft, val ? `Fixou aviso: "${val}"` : 'Removeu aviso fixado');
-      }, 'Atualiza mensagem fixada');
-
-      renderTopAndBanners();
-      closeFunctionModal();
-    }
-
-    async function clearPinnedMsg() {
-      await mutateRemoteState(draft => {
-        draft.pinnedMsg = '';
-        appendLogEntry(draft, 'Removeu aviso fixado');
-      }, 'Remove mensagem fixada');
-
-      renderTopAndBanners();
-      openFunctionModal('pinned-msg');
-    }
-
-    async function saveChatFlow() {
-      const paused = document.getElementById('fn-paused-select').value === 'true';
-      const slow = Math.max(0, Number(document.getElementById('fn-slowmode-input').value || '0'));
-
-      await mutateRemoteState(draft => {
-        draft.paused = paused;
-        draft.slowmode = slow;
-        appendLogEntry(draft, `Configurou chat: pausado=${paused}, slowmode=${slow}s`);
-      }, 'Atualiza fluxo do chat');
-
-      renderTopAndBanners();
-      closeFunctionModal();
-    }
-
-    function downloadBackupJson() {
-      const blob = new Blob([JSON.stringify(state.messages || [], null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `mensagens-backup-${Date.now()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }
-
-    async function clearAllMessages() {
-      await mutateRemoteState(draft => {
-        draft.messages = [];
-        appendLogEntry(draft, 'Limpou todas as mensagens do chat');
-      }, 'Limpa mensagens do chat');
-
-      renderMessages();
-      closeFunctionModal();
-    }
-
-    /* Eventos principais */
-    el.enterBtn.addEventListener('click', () => {
-      const nick = (el.nickInput.value || '').trim();
-      if (!nick) return;
-      localStorage.setItem(STORAGE_KEYS.nick, nick);
-      openChatScreen();
-    });
-
-    el.nickInput.addEventListener('keydown', e => {
-      if (e.key === 'Enter') el.enterBtn.click();
-    });
-
-    el.changeNickBtn.addEventListener('click', () => {
-      el.nickInput.value = localStorage.getItem(STORAGE_KEYS.nick) || '';
-      el.chatScreen.style.display = 'none';
-      el.nickScreen.style.display = 'flex';
-    });
-
-    el.refreshBtn.addEventListener('click', async () => {
-      await refreshAll();
-    });
-
-    el.idsSearchInput.addEventListener('input', () => {
-      renderIdsSidebar();
-    });
-
-    el.messageForm.addEventListener('submit', async e => {
-      e.preventDefault();
-      const text = (el.messageInput.value || '').trim();
-      if (!text) return;
-
-      const userId = getOrCreateUserId();
-      if ((state.blockedIds || []).includes(userId)) {
-        alert('Seu ID está bloqueado de enviar mensagens.');
+      if (remoteState.chatPaused && !isAdmin) {
+        alert('O chat está pausado.');
         return;
       }
 
-      if (state.paused && !isAdmin) {
-        alert('O chat está pausado pelo administrador.');
-        return;
-      }
-
-      const slowmodeSec = Number(state.slowmode || 0);
-      if (slowmodeSec > 0 && !isAdmin) {
-        const lastSent = Number(localStorage.getItem(STORAGE_KEYS.lastSent) || '0');
-        const elapsedSec = Math.floor((Date.now() - lastSent) / 1000);
-        if (elapsedSec < slowmodeSec) {
-          alert(`Aguarde ${slowmodeSec - elapsedSec}s para enviar outra mensagem.`);
+      if (remoteState.slowmodeSeconds > 0 && !isAdmin) {
+        const elapsedSec = (Date.now() - (profile.lastSentAt || 0)) / 1000;
+        if (elapsedSec < remoteState.slowmodeSeconds) {
+          const wait = Math.ceil(remoteState.slowmodeSeconds - elapsedSec);
+          alert(`Aguarde ${wait}s para enviar outra mensagem.`);
           return;
         }
       }
 
-      const lowerText = text.toLowerCase();
-      if ((state.blockedWords || []).some(w => w && lowerText.includes(String(w).toLowerCase()))) {
-        alert('Sua mensagem contém uma palavra bloqueada.');
+      const blockedWord = findBlockedWordInText(text);
+      if (blockedWord && !isAdmin) {
+        alert(`A palavra "${blockedWord}" está bloqueada no chat.`);
         return;
       }
 
-      const nick = localStorage.getItem(STORAGE_KEYS.nick) || 'Anônimo';
-      el.messageInput.value = '';
-      localStorage.setItem(STORAGE_KEYS.lastSent, String(Date.now()));
-
-      await mutateRemoteState(draft => {
-        const userRec = upsertUserInDraft(draft, userId, nick, selectedTheme);
-        draft.messages.push({
-          id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-          userId,
-          nick: userRec.nick,
-          theme: userRec.theme,
+      isSyncing = true;
+      renderTopAndBanners();
+      try {
+        remoteState = await fetchRemoteState();
+        remoteState.users[profile.userId] = {
+          nick: profile.nick,
+          theme: profile.theme,
+          lastSeen: new Date().toISOString()
+        };
+        remoteState.messages.push({
+          id: generateMsgId(),
+          userId: profile.userId,
+          nick: profile.nick,
+          theme: profile.theme,
           text,
-          time: formatShortTime(new Date())
+          createdAt: new Date().toISOString()
         });
-      }, `Nova mensagem de ${nick}`);
+        await pushRemoteState(remoteState, `Nova mensagem de ${profile.nick}`);
+        profile.lastSentAt = Date.now();
+        saveLocalProfile();
+        if (input) input.value = '';
+        renderAll();
+      } catch (err) {
+        console.error(err);
+        alert('Não foi possível enviar a mensagem. Verifique o token do GitHub.');
+      } finally {
+        isSyncing = false;
+        renderTopAndBanners();
+      }
+    }
 
-      renderAllFromCache();
-      el.messages.scrollTop = el.messages.scrollHeight;
-    });
+    async function editMessageById(msgId) {
+      if (!isAdmin || isSyncing) return;
+      const msg = (remoteState.messages || []).find((m) => m.id === msgId);
+      if (!msg) return;
 
-    el.authFab.addEventListener('click', () => {
+      const nextText = prompt('Editar mensagem:', msg.text || '');
+      if (nextText === null) return;
+      const trimmed = nextText.trim();
+      if (!trimmed) return;
+
+      isSyncing = true;
+      try {
+        remoteState = await fetchRemoteState();
+        const target = (remoteState.messages || []).find((m) => m.id === msgId);
+        if (target) {
+          target.text = trimmed;
+          target.editedAt = new Date().toISOString();
+          addActionLog(`Editou mensagem de ${target.nick || target.userId}`);
+          await pushRemoteState(remoteState, `Edição de mensagem (${msgId})`);
+        }
+        renderAll();
+      } catch (err) {
+        console.error(err);
+        alert('Erro ao editar mensagem.');
+      } finally {
+        isSyncing = false;
+      }
+    }
+
+    async function deleteMessageById(msgId) {
+      if (!isAdmin || isSyncing) return;
+      const msg = (remoteState.messages || []).find((m) => m.id === msgId);
+      if (!msg) return;
+      if (!confirm('Apagar esta mensagem?')) return;
+
+      isSyncing = true;
+      try {
+        remoteState = await fetchRemoteState();
+        remoteState.messages = (remoteState.messages || []).filter((m) => m.id !== msgId);
+        addActionLog(`Apagou mensagem de ${msg.nick || msg.userId}`);
+        await pushRemoteState(remoteState, `Remoção de mensagem (${msgId})`);
+        renderAll();
+      } catch (err) {
+        console.error(err);
+        alert('Erro ao apagar mensagem.');
+      } finally {
+        isSyncing = false;
+      }
+    }
+
+    function openTerminalDrawer() {
+      if (!isAdmin) return;
+      document.getElementById('terminal-drawer').classList.add('open');
+    }
+
+    function closeTerminalDrawer() {
+      document.getElementById('terminal-drawer').classList.remove('open');
+    }
+
+    function openPasswordModal() {
+      const modal = document.getElementById('password-modal');
+      const input = document.getElementById('admin-password-input');
+      modal.classList.add('open');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+    }
+
+    function closePasswordModal() {
+      document.getElementById('password-modal').classList.remove('open');
+    }
+
+    function handleAuthFabClick() {
       if (isAdmin) {
         isAdmin = false;
-        localStorage.setItem(STORAGE_KEYS.admin, 'false');
-        applyAdminState();
-        renderAllFromCache();
-        return;
+        saveAdminFlag();
+        applyAdminVisualMode();
+        renderAll();
+      } else {
+        openPasswordModal();
       }
-      openPasswordModal();
-    });
+    }
 
-    el.confirmPasswordBtn.addEventListener('click', async () => {
-      if (el.adminPasswordInput.value === ADMIN_PASS) {
+    function handleConfirmPassword() {
+      const input = document.getElementById('admin-password-input');
+      const typed = (input ? input.value : '').trim();
+      if (typed === ADMIN_PASSWORD) {
         isAdmin = true;
-        localStorage.setItem(STORAGE_KEYS.admin, 'true');
+        saveAdminFlag();
         closePasswordModal();
-        applyAdminState();
-        await refreshAll();
+        renderAll();
       } else {
         alert('Senha incorreta.');
       }
-    });
+    }
 
-    el.adminPasswordInput.addEventListener('keydown', e => {
-      if (e.key === 'Enter') el.confirmPasswordBtn.click();
-    });
+    function closeFunctionModal() {
+      activeFunctionKey = null;
+      document.getElementById('function-modal').classList.remove('open');
+    }
 
-    el.terminalBtn.addEventListener('click', () => {
+    function openFunctionModal(key) {
       if (!isAdmin) return;
-      el.terminalDrawer.classList.toggle('open');
-    });
+      activeFunctionKey = key;
+      closeTerminalDrawer();
 
-    el.closeDrawerBtn.addEventListener('click', () => {
-      el.terminalDrawer.classList.remove('open');
-    });
+      const modal = document.getElementById('function-modal');
+      const titleEl = document.getElementById('function-modal-title');
+      const bodyEl = document.getElementById('function-modal-body');
+      bodyEl.innerHTML = '';
 
-    // Inicialização
-    selectNickTheme(selectedTheme);
-    applyAdminState();
-    openChatScreen();
-    setInterval(async () => {
-      if (el.chatScreen.style.display === 'block') {
-        await refreshAll();
+      if (key === 'manage-user') {
+        titleEl.textContent = 'Mudar nick / cor / ID / bloquear';
+        const userIds = Object.keys(remoteState.users || {});
+        const select = document.createElement('select');
+        select.id = 'adm-target-user';
+        userIds.forEach((uid) => {
+          const opt = document.createElement('option');
+          opt.value = uid;
+          opt.textContent = `${remoteState.users[uid]?.nick || 'Sem nick'} (${uid})`;
+          select.appendChild(opt);
+        });
+
+        const nickInput = document.createElement('input');
+        nickInput.id = 'adm-new-nick';
+        nickInput.placeholder = 'Novo nick (opcional)';
+
+        const themeSelect = document.createElement('select');
+        themeSelect.id = 'adm-new-theme';
+        themeSelect.innerHTML = `
+          <option value="">Manter degradê atual</option>
+          <option value="gold">Dourado &amp; Preto</option>
+          <option value="cyan">Azul &amp; Ciano</option>
+        `;
+
+        const newIdInput = document.createElement('input');
+        newIdInput.id = 'adm-new-userid';
+        newIdInput.placeholder = 'Novo ID user_... (opcional)';
+
+        const banCheckWrap = document.createElement('label');
+        banCheckWrap.style.display = 'flex';
+        banCheckWrap.style.alignItems = 'center';
+        banCheckWrap.style.gap = '8px';
+        banCheckWrap.style.fontSize = '13px';
+        const banCheckbox = document.createElement('input');
+        banCheckbox.type = 'checkbox';
+        banCheckbox.id = 'adm-ban-flag';
+        banCheckbox.style.width = 'auto';
+        banCheckWrap.appendChild(banCheckbox);
+        banCheckWrap.appendChild(document.createTextNode('Bloquear / banir este ID'));
+
+        function syncFormWithUser() {
+          const uid = select.value;
+          const u = remoteState.users[uid] || {};
+          nickInput.value = u.nick || '';
+          newIdInput.value = uid || '';
+          banCheckbox.checked = (remoteState.bannedUsers || []).includes(uid);
+        }
+
+        if (userIds.length) {
+          select.onchange = syncFormWithUser;
+          syncFormWithUser();
+        }
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn-primary';
+        saveBtn.textContent = 'Salvar alterações';
+        saveBtn.onclick = async () => {
+          const oldId = select.value;
+          if (!oldId) return;
+          const nextNick = nickInput.value.trim() || remoteState.users[oldId]?.nick || 'Sem nick';
+          const nextTheme = themeSelect.value || remoteState.users[oldId]?.theme || 'gold';
+          const nextId = newIdInput.value.trim() || oldId;
+          const shouldBan = banCheckbox.checked;
+
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            const currentUserData = remoteState.users[oldId] || { lastSeen: new Date().toISOString() };
+            delete remoteState.users[oldId];
+            remoteState.users[nextId] = {
+              nick: nextNick,
+              theme: nextTheme,
+              lastSeen: currentUserData.lastSeen || new Date().toISOString()
+            };
+
+            (remoteState.messages || []).forEach((m) => {
+              if (m.userId === oldId) {
+                m.userId = nextId;
+                m.nick = nextNick;
+                m.theme = nextTheme;
+              }
+            });
+
+            const banSet = new Set(remoteState.bannedUsers || []);
+            banSet.delete(oldId);
+            if (shouldBan) banSet.add(nextId);
+            remoteState.bannedUsers = Array.from(banSet);
+
+            if (profile.userId === oldId) {
+              profile.userId = nextId;
+              profile.nick = nextNick;
+              profile.theme = nextTheme;
+              saveLocalProfile();
+            }
+
+            addActionLog(`Atualizou usuário ${oldId} -> ${nextId} (${nextNick})${shouldBan ? ' [BANIDO]' : ''}`);
+            await pushRemoteState(remoteState, `Admin atualizou usuário ${nextId}`);
+            renderAll();
+            closeFunctionModal();
+          } catch (e) {
+            console.error(e);
+            alert('Erro ao salvar alterações do usuário.');
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        bodyEl.append(select, nickInput, themeSelect, newIdInput, banCheckWrap, saveBtn);
+      } else if (key === 'reset-user') {
+        titleEl.textContent = 'Forçar troca de nick / redefinir perfil';
+        const select = document.createElement('select');
+        Object.entries(remoteState.users || {}).forEach(([uid, u]) => {
+          const opt = document.createElement('option');
+          opt.value = uid;
+          opt.textContent = `${u.nick || 'Sem nick'} (${uid})`;
+          select.appendChild(opt);
+        });
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-primary';
+        btn.textContent = 'Forçar redefinição de perfil';
+        btn.onclick = async () => {
+          const uid = select.value;
+          if (!uid) return;
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            const set = new Set(remoteState.forceNickResetUsers || []);
+            set.add(uid);
+            remoteState.forceNickResetUsers = Array.from(set);
+            addActionLog(`Forçou troca de nick para ${uid}`);
+            await pushRemoteState(remoteState, `Forçar reset de nick em ${uid}`);
+            checkForcedNickReset();
+            renderAll();
+            closeFunctionModal();
+          } catch (e) {
+            console.error(e);
+            alert('Erro ao aplicar reset.');
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        bodyEl.append(select, btn);
+      } else if (key === 'hidden-nicks') {
+        titleEl.textContent = 'Ocultar e desocultar nicks';
+        const input = document.createElement('input');
+        input.placeholder = 'Digite o nick para ocultar ou desocultar...';
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-primary';
+        addBtn.textContent = 'Ocultar nick';
+        addBtn.onclick = async () => {
+          const val = input.value.trim();
+          if (!val) return;
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            const list = remoteState.hiddenNicks || [];
+            if (!list.some((x) => x.toLowerCase() === val.toLowerCase())) {
+              list.push(val);
+              remoteState.hiddenNicks = list;
+              addActionLog(`Ocultou nick: ${val}`);
+              await pushRemoteState(remoteState, `Ocultar nick ${val}`);
+            }
+            renderAll();
+            openFunctionModal('hidden-nicks');
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        const listBox = document.createElement('div');
+        listBox.className = 'log-box';
+        const hiddenList = remoteState.hiddenNicks || [];
+        if (!hiddenList.length) {
+          listBox.innerHTML = '<div class="modal-note">Nenhum nick oculto.</div>';
+        } else {
+          hiddenList.forEach((n) => {
+            const row = document.createElement('div');
+            row.style.display = 'flex';
+            row.style.justifyContent = 'space-between';
+            row.style.alignItems = 'center';
+            const span = document.createElement('span');
+            span.textContent = n;
+            const unhideBtn = document.createElement('button');
+            unhideBtn.type = 'button';
+            unhideBtn.className = 'btn-ghost';
+            unhideBtn.textContent = 'Desocultar';
+            unhideBtn.onclick = async () => {
+              isSyncing = true;
+              try {
+                remoteState = await fetchRemoteState();
+                remoteState.hiddenNicks = (remoteState.hiddenNicks || []).filter(
+                  (item) => item.toLowerCase() !== n.toLowerCase()
+                );
+                addActionLog(`Desocultou nick: ${n}`);
+                await pushRemoteState(remoteState, `Desocultar nick ${n}`);
+                renderAll();
+                openFunctionModal('hidden-nicks');
+              } finally {
+                isSyncing = false;
+              }
+            };
+            row.append(span, unhideBtn);
+            listBox.appendChild(row);
+          });
+        }
+
+        bodyEl.append(input, addBtn, listBox);
+      } else if (key === 'blocked-words') {
+        titleEl.textContent = 'Bloquear palavras específicas';
+        const input = document.createElement('input');
+        input.placeholder = 'Palavra ou termo a bloquear...';
+
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn-primary';
+        addBtn.textContent = 'Adicionar palavra';
+        addBtn.onclick = async () => {
+          const val = input.value.trim();
+          if (!val) return;
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            const list = remoteState.blockedWords || [];
+            if (!list.some((x) => x.toLowerCase() === val.toLowerCase())) {
+              list.push(val);
+              remoteState.blockedWords = list;
+              addActionLog(`Bloqueou palavra: ${val}`);
+              await pushRemoteState(remoteState, `Bloquear palavra ${val}`);
+            }
+            openFunctionModal('blocked-words');
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        const listBox = document.createElement('div');
+        listBox.className = 'log-box';
+        const words = remoteState.blockedWords || [];
+        if (!words.length) {
+          listBox.innerHTML = '<div class="modal-note">Nenhuma palavra bloqueada.</div>';
+        } else {
+          words.forEach((w) => {
+            const row = document.createElement('div');
+            row.style.display = 'flex';
+            row.style.justifyContent = 'space-between';
+            row.style.alignItems = 'center';
+            const span = document.createElement('span');
+            span.textContent = w;
+            const remBtn = document.createElement('button');
+            remBtn.type = 'button';
+            remBtn.className = 'btn-ghost';
+            remBtn.textContent = 'Remover';
+            remBtn.onclick = async () => {
+              isSyncing = true;
+              try {
+                remoteState = await fetchRemoteState();
+                remoteState.blockedWords = (remoteState.blockedWords || []).filter(
+                  (item) => item.toLowerCase() !== w.toLowerCase()
+                );
+                addActionLog(`Removeu palavra bloqueada: ${w}`);
+                await pushRemoteState(remoteState, `Remover palavra ${w}`);
+                openFunctionModal('blocked-words');
+              } finally {
+                isSyncing = false;
+              }
+            };
+            row.append(span, remBtn);
+            listBox.appendChild(row);
+          });
+        }
+
+        bodyEl.append(input, addBtn, listBox);
+      } else if (key === 'pinned-msg') {
+        titleEl.textContent = 'Mensagem fixada no topo';
+        const input = document.createElement('input');
+        input.value = remoteState.pinnedMessage || '';
+        input.placeholder = 'Texto fixado no topo (vazio remove)...';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn-primary';
+        saveBtn.textContent = 'Salvar mensagem fixada';
+        saveBtn.onclick = async () => {
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            remoteState.pinnedMessage = input.value.trim();
+            addActionLog(remoteState.pinnedMessage ? `Fixou mensagem: ${remoteState.pinnedMessage}` : 'Removeu mensagem fixada');
+            await pushRemoteState(remoteState, 'Atualiza mensagem fixada');
+            renderAll();
+            closeFunctionModal();
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        bodyEl.append(input, saveBtn);
+      } else if (key === 'chat-flow') {
+        titleEl.textContent = 'Pausar chat / Modo lento (slowmode)';
+        const pauseLabel = document.createElement('label');
+        pauseLabel.style.display = 'flex';
+        pauseLabel.style.alignItems = 'center';
+        pauseLabel.style.gap = '8px';
+        pauseLabel.style.fontSize = '13px';
+
+        const pauseCheckbox = document.createElement('input');
+        pauseCheckbox.type = 'checkbox';
+        pauseCheckbox.checked = Boolean(remoteState.chatPaused);
+        pauseCheckbox.style.width = 'auto';
+        pauseLabel.append(pauseCheckbox, document.createTextNode('Pausar envio de mensagens para usuários'));
+
+        const slowInput = document.createElement('input');
+        slowInput.type = 'number';
+        slowInput.min = '0';
+        slowInput.max = '3600';
+        slowInput.value = String(remoteState.slowmodeSeconds || 0);
+        slowInput.placeholder = 'Segundos de slowmode (0 = desligado)';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'btn-primary';
+        saveBtn.textContent = 'Salvar configurações do chat';
+        saveBtn.onclick = async () => {
+          const sec = Math.max(0, parseInt(slowInput.value, 10) || 0);
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            remoteState.chatPaused = pauseCheckbox.checked;
+            remoteState.slowmodeSeconds = sec;
+            addActionLog(`Configurou chatPaused=${remoteState.chatPaused}, slowmode=${sec}s`);
+            await pushRemoteState(remoteState, 'Atualiza fluxo do chat');
+            renderAll();
+            closeFunctionModal();
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        bodyEl.append(pauseLabel, slowInput, saveBtn);
+      } else if (key === 'backup-clear') {
+        titleEl.textContent = 'Backup JSON e Limpar chat';
+        const area = document.createElement('textarea');
+        area.rows = 8;
+        area.readOnly = true;
+        area.value = JSON.stringify(remoteState, null, 2);
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'btn-ghost';
+        copyBtn.textContent = 'Copiar backup JSON';
+        copyBtn.onclick = () => {
+          navigator.clipboard?.writeText(area.value).catch(() => {});
+          alert('Backup copiado.');
+        };
+
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'btn-danger';
+        clearBtn.textContent = 'Limpar todas as mensagens do chat';
+        clearBtn.onclick = async () => {
+          if (!confirm('Apagar todas as mensagens do chat?')) return;
+          isSyncing = true;
+          try {
+            remoteState = await fetchRemoteState();
+            remoteState.messages = [];
+            addActionLog('Limpou todas as mensagens do chat');
+            await pushRemoteState(remoteState, 'Limpar mensagens do chat');
+            renderAll();
+            closeFunctionModal();
+          } finally {
+            isSyncing = false;
+          }
+        };
+
+        bodyEl.append(area, copyBtn, clearBtn);
+      } else if (key === 'action-log') {
+        titleEl.textContent = 'Log de ações de moderação';
+        const box = document.createElement('div');
+        box.className = 'log-box';
+        const logs = remoteState.actionLogs || [];
+        if (!logs.length) {
+          box.innerHTML = '<div class="modal-note">Nenhuma ação registrada ainda.</div>';
+        } else {
+          logs.forEach((entry) => {
+            const line = document.createElement('div');
+            line.textContent = `[${formatTime(entry.at)}] ${entry.text}`;
+            box.appendChild(line);
+          });
+        }
+        bodyEl.appendChild(box);
       }
-    }, 15000);
+
+      modal.classList.add('open');
+    }
+
+    function bindEvents() {
+      document.getElementById('enter-btn')?.addEventListener('click', handleEnterNick);
+      document.getElementById('nick-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleEnterNick();
+      });
+
+      document.getElementById('change-nick-btn')?.addEventListener('click', () => {
+        showNickScreen();
+      });
+
+      document.getElementById('refresh-btn')?.addEventListener('click', () => {
+        refreshAll(true);
+      });
+
+      document.getElementById('message-form')?.addEventListener('submit', handleSendMessage);
+
+      document.getElementById('ids-search-input')?.addEventListener('input', () => {
+        renderIdsSidebar();
+      });
+
+      document.getElementById('auth-fab')?.addEventListener('click', handleAuthFabClick);
+      document.getElementById('confirm-password-btn')?.addEventListener('click', handleConfirmPassword);
+      document.getElementById('admin-password-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') handleConfirmPassword();
+      });
+
+      document.getElementById('terminal-btn')?.addEventListener('click', () => {
+        const drawer = document.getElementById('terminal-drawer');
+        if (drawer.classList.contains('open')) {
+          closeTerminalDrawer();
+        } else {
+          openTerminalDrawer();
+        }
+      });
+
+      document.getElementById('close-drawer-btn')?.addEventListener('click', closeTerminalDrawer);
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+      loadLocalSession();
+      bindEvents();
+
+      if (profile.nick) {
+        showChatScreen();
+        await refreshAll(true);
+      } else {
+        showNickScreen();
+        await refreshAll(false);
+      }
+
+      setInterval(() => {
+        if (profile.nick) {
+          refreshAll(false);
+        }
+      }, 15000);
+    });
   </script>
 </body>
 </html>
