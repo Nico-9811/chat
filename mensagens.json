@@ -18,5 +18,11 @@
     "nick": "Nico2",
     "texto": "eae",
     "hora": "30/12, 22:41"
+  },
+  {
+    "nick": "Nico",
+    "texto": "eae",
+    "hora": "30/12, 22:49",
+    "gradiente": "gold"
   }
 ]
