@@ -21,12 +21,20 @@
       "lastSeen": "2026-12-31T04:48:50.108Z"
     }
   },
-  "bannedUsers": [],
+  "bannedUsers": [
+    "user_3ec3ee0d"
+  ],
   "forceNickResetUsers": [],
   "hiddenNicks": [],
   "blockedWords": [],
   "pinnedMessage": "",
   "chatPaused": false,
   "slowmodeSeconds": 0,
-  "actionLogs": []
+  "actionLogs": [
+    {
+      "id": "log_1798692588157_vsrf",
+      "text": "Atualizou usuário user_3ec3ee0d -> user_3ec3ee0d (celular) [BANIDO]",
+      "at": "2026-12-31T04:49:48.157Z"
+    }
+  ]
 }
