@@ -15,13 +15,21 @@
       "theme": "gold",
       "text": "finalmente fiz funcionar esse chat",
       "createdAt": "2026-12-31T04:51:58.864Z"
+    },
+    {
+      "id": "msg_1798692736465_9vzho",
+      "userId": "user_e2223c4d",
+      "nick": "Nico",
+      "theme": "gold",
+      "text": "me deu muito trabalho, vou é dormir agora",
+      "createdAt": "2026-12-31T04:52:16.465Z"
     }
   ],
   "users": {
     "user_e2223c4d": {
       "nick": "Nico",
       "theme": "gold",
-      "lastSeen": "2026-12-31T04:51:58.864Z"
+      "lastSeen": "2026-12-31T04:52:16.465Z"
     },
     "user_3ec3ee0d": {
       "nick": "NicoDeTestes",
