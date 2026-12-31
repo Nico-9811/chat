@@ -16,6 +16,8 @@
       --muted: #8e929b;
       --accent-green: #22c55e;
       --accent-cyan: #38bdf8;
+      --grad-gold: linear-gradient(135deg, #fde047 0%, #eab308 42%, #854d0e 78%, #1c1406 100%);
+      --grad-crimson: linear-gradient(135deg, #f87171 0%, #dc2626 42%, #7f1d1d 78%, #1a0707 100%);
     }
 
     * {
@@ -41,12 +43,19 @@
       justify-content: center;
       height: 100vh;
       padding: 20px;
-      background: radial-gradient(circle at top, rgba(168, 85, 247, 0.08), transparent 45%), var(--bg);
+      background: radial-gradient(circle at top, rgba(234, 179, 8, 0.06), transparent 45%), var(--bg);
+    }
+
+    .nick-wrapper {
+      width: 100%;
+      max-width: 390px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
     }
 
     .nick-card {
       width: 100%;
-      max-width: 380px;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -115,6 +124,79 @@
 
     .btn-primary:active {
       transform: scale(0.99);
+    }
+
+    /* Seletor de Degradê abaixo do card */
+    .theme-picker-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .theme-picker-label {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .theme-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .theme-option {
+      background: var(--input-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      text-align: left;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .theme-option:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    .theme-option.active {
+      border-color: rgba(255, 255, 255, 0.35);
+      background: #1a1a21;
+    }
+
+    .theme-sample {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.2;
+    }
+
+    .theme-name {
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    /* Estilos de gradiente para o nick */
+    .nick-grad-gold {
+      background: var(--grad-gold);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .nick-grad-crimson {
+      background: var(--grad-crimson);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
     }
 
     /* Tela do Chat */
@@ -321,12 +403,28 @@
 
   <!-- Tela inicial para escolher o nick -->
   <div id="nick-screen">
-    <div class="nick-card">
-      <span class="nick-tag">Chat • GitHub</span>
-      <h2>Escolha seu nick</h2>
-      <p>Seu nick fica salvo apenas neste navegador. Sem conta e sem filtro.</p>
-      <input type="text" id="nick-input" placeholder="Digite seu nick..." maxlength="24">
-      <button class="btn-primary" onclick="salvarNick()">Entrar</button>
+    <div class="nick-wrapper">
+      <div class="nick-card">
+        <span class="nick-tag">Chat • GitHub</span>
+        <h2>Escolha seu nick</h2>
+        <p>Seu nick e degradê ficam salvos neste navegador. Sem conta e sem filtro.</p>
+        <input type="text" id="nick-input" placeholder="Digite seu nick..." maxlength="24">
+        <button class="btn-primary" onclick="salvarNick()">Entrar</button>
+      </div>
+
+      <div class="theme-picker-card">
+        <span class="theme-picker-label">Degradê do Nick</span>
+        <div class="theme-options">
+          <button type="button" class="theme-option active" data-grad="gold" onclick="selecionarGradiente('gold')">
+            <span class="theme-sample nick-grad-gold">Seu Nick</span>
+            <span class="theme-name">Dourado &amp; Preto</span>
+          </button>
+          <button type="button" class="theme-option" data-grad="crimson" onclick="selecionarGradiente('crimson')">
+            <span class="theme-sample nick-grad-crimson">Seu Nick</span>
+            <span class="theme-name">Vermelho &amp; Preto</span>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -375,13 +473,34 @@
     const API_URL = `https://api.github.com/repos/${OWNER}/${REPO}/contents/${FILE_PATH}`;
     let fileSha = "";
     let mensagens = [];
+    let gradienteSelecionado = localStorage.getItem("chat_grad") || "gold";
+
+    function aplicarClasseGradiente(el, grad) {
+      el.classList.remove("nick-grad-gold", "nick-grad-crimson");
+      if (grad === "gold") {
+        el.classList.add("nick-grad-gold");
+      } else if (grad === "crimson") {
+        el.classList.add("nick-grad-crimson");
+      }
+    }
+
+    function selecionarGradiente(grad) {
+      gradienteSelecionado = grad;
+      localStorage.setItem("chat_grad", grad);
+      document.querySelectorAll(".theme-option").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.grad === grad);
+      });
+    }
 
     function verificarNick() {
+      selecionarGradiente(gradienteSelecionado);
       const nick = localStorage.getItem("chat_nick");
       if (nick) {
         document.getElementById("nick-screen").style.display = "none";
         document.getElementById("chat-screen").style.display = "flex";
-        document.getElementById("current-nick").textContent = nick;
+        const currentNickEl = document.getElementById("current-nick");
+        currentNickEl.textContent = nick;
+        aplicarClasseGradiente(currentNickEl, gradienteSelecionado);
         carregarMensagens(true);
         setInterval(() => carregarMensagens(false), 5000);
       } else {
@@ -394,6 +513,7 @@
       const input = document.getElementById("nick-input").value.trim();
       if (!input) return;
       localStorage.setItem("chat_nick", input);
+      localStorage.setItem("chat_grad", gradienteSelecionado);
       verificarNick();
     }
 
@@ -462,6 +582,9 @@
         const nickEl = document.createElement("span");
         nickEl.className = "msg-nick";
         nickEl.textContent = m.nick;
+        if (m.gradiente) {
+          aplicarClasseGradiente(nickEl, m.gradiente);
+        }
 
         const timeEl = document.createElement("span");
         timeEl.className = "msg-time";
@@ -489,6 +612,7 @@
       const btn = document.getElementById("send-btn");
       const texto = input.value.trim();
       const nick = localStorage.getItem("chat_nick");
+      const gradiente = localStorage.getItem("chat_grad") || gradienteSelecionado;
       if (!texto || !nick) return;
 
       btn.disabled = true;
@@ -505,7 +629,7 @@
           minute: "2-digit"
         });
 
-        mensagens.push({ nick, texto, hora });
+        mensagens.push({ nick, texto, hora, gradiente });
 
         const jsonStr = JSON.stringify(mensagens, null, 2);
         const bytes = new TextEncoder().encode(jsonStr);
