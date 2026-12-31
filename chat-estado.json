@@ -7,13 +7,21 @@
       "theme": "gold",
       "text": "eae",
       "createdAt": "2026-12-31T04:47:38.454Z"
+    },
+    {
+      "id": "msg_1798692718864_oeazr",
+      "userId": "user_e2223c4d",
+      "nick": "Nico",
+      "theme": "gold",
+      "text": "finalmente fiz funcionar esse chat",
+      "createdAt": "2026-12-31T04:51:58.864Z"
     }
   ],
   "users": {
     "user_e2223c4d": {
       "nick": "Nico",
       "theme": "gold",
-      "lastSeen": "2026-12-31T04:47:38.454Z"
+      "lastSeen": "2026-12-31T04:51:58.864Z"
     },
     "user_3ec3ee0d": {
       "nick": "NicoDeTestes",
