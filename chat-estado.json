@@ -23,13 +23,21 @@
       "theme": "gold",
       "text": "me deu muito trabalho, vou é dormir agora",
       "createdAt": "2026-12-31T04:52:16.465Z"
+    },
+    {
+      "id": "msg_1798693066043_z6jbl",
+      "userId": "user_e2223c4d",
+      "nick": "Nico",
+      "theme": "gold",
+      "text": "Só mandar msg que eu vejo depois 😀👍",
+      "createdAt": "2026-12-31T04:57:46.043Z"
     }
   ],
   "users": {
     "user_e2223c4d": {
       "nick": "Nico",
       "theme": "gold",
-      "lastSeen": "2026-12-31T04:52:16.465Z"
+      "lastSeen": "2026-12-31T04:57:46.043Z"
     },
     "user_3ec3ee0d": {
       "nick": "NicoDeTestes",
