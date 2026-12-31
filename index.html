@@ -1119,7 +1119,6 @@
       const users = readJson(STORAGE_KEYS.users, {});
       const hiddenNicks = readJson(STORAGE_KEYS.hiddenNicks, []);
 
-      el.msgCount.textContent = String(msgs.length);
 
       if (!msgs.length) {
         el.messages.innerHTML = `<div class="empty-state">Nenhuma mensagem por aqui ainda.</div>`;
