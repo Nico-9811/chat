@@ -1,11 +1,18 @@
 {
   "messages": [],
-  "users": {},
-  "pinnedMsg": "",
-  "blockedIds": [],
+  "users": {
+    "user_e2223c4d": {
+      "nick": "Nico",
+      "theme": "gold",
+      "lastSeen": "2026-12-31T04:47:33.788Z"
+    }
+  },
+  "bannedUsers": [],
+  "forceNickResetUsers": [],
   "hiddenNicks": [],
   "blockedWords": [],
-  "paused": false,
-  "slowmode": 0,
-  "logs": []
+  "pinnedMessage": "",
+  "chatPaused": false,
+  "slowmodeSeconds": 0,
+  "actionLogs": []
 }
