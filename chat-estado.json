@@ -1,10 +1,19 @@
 {
-  "messages": [],
+  "messages": [
+    {
+      "id": "msg_1798692458454_xxyz9",
+      "userId": "user_e2223c4d",
+      "nick": "Nico",
+      "theme": "gold",
+      "text": "eae",
+      "createdAt": "2026-12-31T04:47:38.454Z"
+    }
+  ],
   "users": {
     "user_e2223c4d": {
       "nick": "Nico",
       "theme": "gold",
-      "lastSeen": "2026-12-31T04:47:33.788Z"
+      "lastSeen": "2026-12-31T04:47:38.454Z"
     }
   },
   "bannedUsers": [],
