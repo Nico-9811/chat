@@ -14,7 +14,6 @@
       --border-strong: rgba(255, 255, 255, 0.14);
       --text: #f3f4f6;
       --muted: #8e929b;
-      --accent-purple: #a855f7;
       --accent-green: #22c55e;
       --accent-cyan: #38bdf8;
     }
@@ -190,20 +189,6 @@
       border-color: var(--border-strong);
     }
 
-    .chat-meta-line {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 12px;
-      color: var(--muted);
-      padding: 0 4px;
-    }
-
-    .chat-meta-line strong {
-      color: var(--accent-cyan);
-      font-weight: 600;
-    }
-
     #messages {
       flex: 1;
       overflow-y: auto;
@@ -259,18 +244,6 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-    }
-
-    .msg-badge {
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      padding: 3px 7px;
-      border-radius: 6px;
-      background: rgba(168, 85, 247, 0.14);
-      color: #d8b4fe;
-      border: 1px solid rgba(168, 85, 247, 0.25);
     }
 
     .msg-time {
@@ -377,11 +350,6 @@
       </div>
     </div>
 
-    <div class="chat-meta-line">
-      <span><strong># geral</strong> — histórico salvo em mensagens.json</span>
-      <span id="sync-status">Sincronizando...</span>
-    </div>
-
     <div id="messages">
       <div class="empty-state">Carregando mensagens...</div>
     </div>
@@ -439,7 +407,6 @@
     }
 
     async function carregarMensagens(forceRender = false) {
-      const statusEl = document.getElementById("sync-status");
       try {
         const res = await fetch(API_URL + "?t=" + Date.now(), {
           headers: {
@@ -448,10 +415,7 @@
           }
         });
 
-        if (!res.ok) {
-          if (statusEl) statusEl.textContent = `Erro ${res.status} ao ler`;
-          return;
-        }
+        if (!res.ok) return;
 
         const data = await res.json();
         fileSha = data.sha;
@@ -461,15 +425,12 @@
         const jsonStr = new TextDecoder().decode(bytes);
         const novasMensagens = JSON.parse(jsonStr);
 
-        if (statusEl) statusEl.textContent = "Atualizado";
-
         if (forceRender || novasMensagens.length !== mensagens.length) {
           mensagens = novasMensagens;
           renderizarMensagens();
         }
       } catch (err) {
         console.error("Erro ao carregar:", err);
-        if (statusEl) statusEl.textContent = "Sem conexão";
       }
     }
 
@@ -502,22 +463,18 @@
         nickEl.className = "msg-nick";
         nickEl.textContent = m.nick;
 
-        const badgeEl = document.createElement("span");
-        badgeEl.className = "msg-badge";
-        badgeEl.textContent = "MEMBRO";
-
         const timeEl = document.createElement("span");
         timeEl.className = "msg-time";
         timeEl.textContent = m.hora;
+
+        authorGroup.appendChild(nickEl);
+        top.appendChild(authorGroup);
+        top.appendChild(timeEl);
 
         const textEl = document.createElement("div");
         textEl.className = "msg-text";
         textEl.textContent = m.texto;
 
-        authorGroup.appendChild(nickEl);
-        authorGroup.appendChild(badgeEl);
-        top.appendChild(authorGroup);
-        top.appendChild(timeEl);
         card.appendChild(top);
         card.appendChild(textEl);
         container.appendChild(card);
@@ -530,14 +487,12 @@
       e.preventDefault();
       const input = document.getElementById("msg-input");
       const btn = document.getElementById("send-btn");
-      const statusEl = document.getElementById("sync-status");
       const texto = input.value.trim();
       const nick = localStorage.getItem("chat_nick");
       if (!texto || !nick) return;
 
       btn.disabled = true;
       input.disabled = true;
-      if (statusEl) statusEl.textContent = "Enviando...";
 
       try {
         await carregarMensagens(false);
@@ -576,14 +531,11 @@
           fileSha = result.content.sha;
           input.value = "";
           renderizarMensagens();
-          if (statusEl) statusEl.textContent = "Salvo";
         } else {
-          if (statusEl) statusEl.textContent = "Conflito ao salvar";
           alert("Erro ao enviar! Tente de novo.");
         }
       } catch (err) {
         console.error(err);
-        if (statusEl) statusEl.textContent = "Erro de conexão";
         alert("Erro de conexão.");
       } finally {
         btn.disabled = false;
